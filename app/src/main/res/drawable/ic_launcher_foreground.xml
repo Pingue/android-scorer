@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Five staff lines with a beamed pair of eighth notes. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#B3FFFFFF" android:pathData="M30,40h48v1.2h-48zM30,46h48v1.2h-48zM30,52h48v1.2h-48zM30,58h48v1.2h-48zM30,64h48v1.2h-48z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M46,62 m-5,0 a5,3.6 -20 1,0 10,0 a5,3.6 -20 1,0 -10,0z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M66,56 m-5,0 a5,3.6 -20 1,0 10,0 a5,3.6 -20 1,0 -10,0z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M49.6,61h2v-26h-2zM69.6,55h2v-26h-2z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M49.6,35l22,-6v5l-22,6z" />
+</vector>
