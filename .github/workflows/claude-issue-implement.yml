@@ -1,0 +1,102 @@
+name: Claude - implement approved issues
+
+# Fires when the repo owner comments exactly "/approve" on an issue (not a
+# PR). This is Claude's only step that calls the API and costs anything -
+# claude-issue-plan.yml just posts a static comment, no AI involved. Claude
+# reads the issue fresh here (there's no separate plan comment to re-read),
+# implements it, pushes a branch, and opens a pull request - it never
+# merges. The PR itself is the real approval gate from here: nothing lands
+# without a human reviewing and merging it.
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  # claude-code-action authenticates by exchanging a short-lived OIDC token
+  # for a scoped GitHub token; without this, it fails before it ever gets to
+  # using ANTHROPIC_API_KEY (confirmed via a failed run on the old plan
+  # step: "Could not fetch an OIDC token... add id-token: write").
+  id-token: write
+
+jobs:
+  implement:
+    # Only a plain issue comment (issue_comment also fires for PR comments,
+    # where github.event.issue.pull_request is present), and only from the
+    # repo owner. The comment BODY itself isn't checked here - GitHub
+    # Actions' expression language has no trim(), so a job-level `==
+    # '/approve'` would silently reject a comment with a trailing space or
+    # newline (easy to get from mobile or autocomplete) with no error
+    # anywhere. That check is a step below instead, in real JS that can
+    # trim.
+    if: >-
+      github.event.issue.pull_request == null &&
+      github.event.comment.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for an exact /approve (trimmed)
+        id: gate
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const body = context.payload.comment.body.trim();
+            const approved = body === "/approve";
+            core.setOutput("approved", approved);
+            if (!approved) {
+              core.info(`Comment body (trimmed): ${JSON.stringify(body)} - not exactly "/approve", skipping.`);
+            }
+
+      - name: Checkout
+        if: steps.gate.outputs.approved == 'true'
+        uses: actions/checkout@v7
+
+      - name: Implement the approved issue
+        if: steps.gate.outputs.approved == 'true'
+        uses: anthropics/claude-code-action@main
+        with:
+          # Without an explicit allowlist, the action denies tool calls in
+          # this non-interactive CI run rather than prompting for approval -
+          # confirmed by a real /approve run that cost $0.07, made 7 turns,
+          # hit 5 permission denials, and produced no branch, no PR, and no
+          # comment. This grants exactly what the prompt below asks for:
+          # reading/searching the repo, editing files, and running git/gh to
+          # branch, commit, push and open the PR.
+          claude_args: |
+            --model claude-sonnet-5
+            --allowedTools "Read,Edit,MultiEdit,Write,Glob,Grep,LS,Bash(git:*),Bash(gh:*)"
+          # `workflows` is NOT a valid key in the standard `permissions:`
+          # block above (that block follows GitHub's own GITHUB_TOKEN
+          # schema, which has no such key - trying it breaks the whole
+          # workflow file's parsing, confirmed the hard way). Extra scopes
+          # for the GitHub App-minted token, like the one that lets a run
+          # touch .github/workflows/*, go through this action-specific
+          # input instead, validated by the action itself rather than
+          # GitHub's workflow-file schema.
+          additional_permissions: |
+            workflows: write
+          prompt: |
+            The repo owner just approved issue #${{ github.event.issue.number }}
+            on this repository by commenting `/approve`. Nothing has looked at
+            this issue yet beyond posting that approval prompt - read it fresh.
+
+            1. Read the issue (and any other comments on it) and enough of the
+               codebase to understand the request or bug.
+            2. Create a new branch named `claude/issue-${{ github.event.issue.number }}`.
+            3. Implement it.
+            4. Commit and push the branch.
+            5. Open a pull request from that branch against the repository's
+               default branch. In the body, explain your understanding of the
+               request and what you changed (this is the first time anyone
+               sees your plan, since there was no separate planning pass), and
+               include the line `Closes #${{ github.event.issue.number }}`.
+            6. Post a short comment on the issue linking the pull request.
+
+            Do not merge the pull request - a human reviews and merges it.
+            If the issue is too vague or ambiguous to implement confidently,
+            don't guess: post a comment on the issue asking for clarification
+            instead of opening a pull request.
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
