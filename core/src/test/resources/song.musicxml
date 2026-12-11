@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1"><part-name>Voice</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>4</divisions>
+        <key><fifths>0</fifths></key>
+        <time><beats>2</beats><beat-type>4</beat-type></time>
+        <clef><sign>G</sign><line>2</line></clef>
+      </attributes>
+      <direction directive="yes" placement="above">
+        <direction-type><words font-weight="bold">Slowly, softly.</words></direction-type>
+      </direction>
+      <direction placement="above">
+        <direction-type><dynamics><p/></dynamics></direction-type>
+      </direction>
+      <note>
+        <pitch><step>D</step><octave>5</octave></pitch><duration>3</duration><voice>1</voice>
+        <type>eighth</type><dot/><stem>up</stem>
+        <lyric number="1"><syllabic>begin</syllabic><text>Hel</text></lyric>
+      </note>
+      <note>
+        <pitch><step>E</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice>
+        <type>16th</type><stem>up</stem>
+        <lyric number="1"><syllabic>end</syllabic><text>lo</text></lyric>
+      </note>
+      <note>
+        <pitch><step>G</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice>
+        <type>eighth</type><stem>up</stem>
+        <lyric number="1"><syllabic>single</syllabic><text>my</text></lyric>
+      </note>
+      <note>
+        <pitch><step>A</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice>
+        <type>16th</type><stem>up</stem>
+        <beam number="1">begin</beam><beam number="2">begin</beam>
+        <lyric number="1"><syllabic>begin</syllabic><text>dar</text></lyric>
+      </note>
+      <note>
+        <pitch><step>B</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice>
+        <type>16th</type><stem>up</stem>
+        <beam number="1">end</beam><beam number="2">end</beam>
+        <lyric number="1"><syllabic>end</syllabic><text>ling</text></lyric>
+      </note>
+    </measure>
+    <measure number="2">
+      <note>
+        <pitch><step>C</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice>
+        <type>half</type>
+        <lyric number="1"><syllabic>single</syllabic><text>home</text><extend/></lyric>
+      </note>
+      <direction placement="below">
+        <direction-type><dynamics><m/><f/></dynamics></direction-type>
+        <offset>-4</offset>
+      </direction>
+      <barline location="right"><bar-style>light-heavy</bar-style></barline>
+    </measure>
+  </part>
+</score-partwise>

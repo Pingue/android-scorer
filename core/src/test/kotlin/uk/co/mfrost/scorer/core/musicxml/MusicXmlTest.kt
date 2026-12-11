@@ -2,15 +2,23 @@ package uk.co.mfrost.scorer.core.musicxml
 
 import uk.co.mfrost.scorer.core.TestScores
 import uk.co.mfrost.scorer.core.model.Barline
+import uk.co.mfrost.scorer.core.model.BeamMark
 import uk.co.mfrost.scorer.core.model.Chord
 import uk.co.mfrost.scorer.core.model.Clef
+import uk.co.mfrost.scorer.core.model.Direction
+import uk.co.mfrost.scorer.core.model.DirectionContent
 import uk.co.mfrost.scorer.core.model.DurationType
 import uk.co.mfrost.scorer.core.model.Fraction
+import uk.co.mfrost.scorer.core.model.Grouping
 import uk.co.mfrost.scorer.core.model.KeySignature
+import uk.co.mfrost.scorer.core.model.Lyric
 import uk.co.mfrost.scorer.core.model.NoteDuration
 import uk.co.mfrost.scorer.core.model.Pitch
+import uk.co.mfrost.scorer.core.model.Placement
 import uk.co.mfrost.scorer.core.model.Rest
+import uk.co.mfrost.scorer.core.model.StemDirection
 import uk.co.mfrost.scorer.core.model.Step
+import uk.co.mfrost.scorer.core.model.Syllabic
 import uk.co.mfrost.scorer.core.model.TimeSignature
 import uk.co.mfrost.scorer.core.model.Tuplet
 import java.io.ByteArrayOutputStream
@@ -83,6 +91,49 @@ class MusicXmlTest {
         assertEquals(original, reread)
         // And writing again is stable.
         assertEquals(written, MusicXmlWriter.write(reread))
+    }
+
+    @Test
+    fun `reads lyrics dynamics words stems and hand beams`() {
+        val song = TestScores.song()
+        assertEquals("", song.title)
+        val m1 = song.parts[0].measures[0]
+        val voice = m1.voices.single()
+        val chords = voice.events.map { it as Chord }
+        assertEquals(listOf("Hel", "lo", "my", "dar", "ling"), chords.map { it.lyrics.single().text })
+        assertEquals(Syllabic.BEGIN, chords[0].lyrics.single().syllabic)
+        assertTrue(chords.all { it.stem == StemDirection.UP })
+        assertEquals(listOf(BeamMark.NONE, BeamMark.NONE, BeamMark.NONE, BeamMark.BEGIN, BeamMark.END), chords.map { it.beam })
+        assertEquals(listOf(Grouping.Group(3, 4)), Grouping.beams(voice, TimeSignature(2, 4)))
+        assertEquals(
+            listOf(
+                Direction(Fraction.ZERO, 1, Placement.ABOVE, DirectionContent.Words("Slowly, softly.", bold = true)),
+                Direction(Fraction.ZERO, 1, Placement.ABOVE, DirectionContent.Dynamic("p")),
+            ),
+            m1.directions,
+        )
+
+        val m2 = song.parts[0].measures[1]
+        assertEquals(Lyric("home", extend = true), (m2.voices.single().events.single() as Chord).lyrics.single())
+        // Read after the half note, with an <offset> pulling it back to beat 2.
+        assertEquals(listOf(Direction(Fraction.of(1, 4), 1, Placement.BELOW, DirectionContent.Dynamic("mf"))), m2.directions)
+        assertEquals(null, m2.tempo)
+    }
+
+    @Test
+    fun `round trip keeps lyrics directions and hand beams`() {
+        val original = TestScores.song()
+        val written = MusicXmlWriter.write(original)
+        assertEquals(original, MusicXmlReader.read(written.toByteArray()))
+        assertTrue("<metronome>" !in written, "no tempo unless the score sets one")
+        assertTrue("<work>" !in written, "no title unless the score has one")
+    }
+
+    @Test
+    fun `beams matching automatic beaming are not kept as marks`() {
+        val reread = MusicXmlReader.read(MusicXmlWriter.write(TestScores.twoParts()).toByteArray())
+        val chords = reread.parts.flatMap { p -> p.measures.flatMap { m -> m.voices.flatMap { it.events } } }.filterIsInstance<Chord>()
+        assertTrue(chords.all { it.beam == null })
     }
 
     @Test

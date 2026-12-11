@@ -2,6 +2,7 @@ package uk.co.mfrost.scorer.core.edit
 
 import uk.co.mfrost.scorer.core.TestScores
 import uk.co.mfrost.scorer.core.model.Barline
+import uk.co.mfrost.scorer.core.model.BeamMark
 import uk.co.mfrost.scorer.core.model.Chord
 import uk.co.mfrost.scorer.core.model.DurationType
 import uk.co.mfrost.scorer.core.model.Fraction
@@ -173,5 +174,18 @@ class EditsTest {
         assertEquals(KeySignature(2), s.parts[0].contextAt(0).key)
         assertEquals(KeySignature(-1), Templates.transposeKey(KeySignature(0), 5))
         assertEquals(100.0, s.tempoAt(1))
+    }
+
+    @Test
+    fun `changing a rhythm drops hand beams in that voice`() {
+        val song = TestScores.song()
+        assertEquals(BeamMark.BEGIN, (song.eventAt(EventAddress(0, 0, 1, 1, 3)) as Chord).beam)
+        // Pitch changes keep the marks; rhythm changes return the voice to automatic beaming.
+        val transposed = Edits.transpose(song, EventAddress(0, 0, 1, 1, 0), 1)!!.score
+        assertEquals(BeamMark.BEGIN, (transposed.eventAt(EventAddress(0, 0, 1, 1, 3)) as Chord).beam)
+        val edited = Edits.toggleDot(song, EventAddress(0, 0, 1, 1, 2))!!.score
+        val chords = edited.parts[0].measures[0].voices.single().events.filterIsInstance<Chord>()
+        assertTrue(chords.all { it.beam == null })
+        assertEquals("Hel", chords.first().lyrics.single().text)
     }
 }

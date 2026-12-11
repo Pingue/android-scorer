@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import uk.co.mfrost.scorer.core.library.ScoreEntry
+import uk.co.mfrost.scorer.ui.theme.ThemeDialog
 import java.text.DateFormat
 import java.util.Date
 
@@ -60,6 +61,7 @@ fun LibraryScreen(vm: AppViewModel, onImport: () -> Unit, onSignIn: () -> Unit) 
     var showFolder by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
     var showAbout by remember { mutableStateOf(false) }
+    var showTheme by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf<ScoreEntry?>(null) }
     val snackbar = remember { SnackbarHostState() }
 
@@ -104,6 +106,10 @@ fun LibraryScreen(vm: AppViewModel, onImport: () -> Unit, onSignIn: () -> Unit) 
                         DropdownMenuItem(text = { Text("Sync log") }, onClick = {
                             showMenu = false
                             showLog = true
+                        })
+                        DropdownMenuItem(text = { Text("Theme") }, onClick = {
+                            showMenu = false
+                            showTheme = true
                         })
                         DropdownMenuItem(text = { Text("About") }, onClick = {
                             showMenu = false
@@ -214,6 +220,12 @@ fun LibraryScreen(vm: AppViewModel, onImport: () -> Unit, onSignIn: () -> Unit) 
         )
     }
     if (showAbout) AboutDialog(onDismiss = { showAbout = false })
+    if (showTheme) {
+        ThemeDialog(current = vm.themeMode, onDismiss = { showTheme = false }) {
+            vm.selectTheme(it)
+            showTheme = false
+        }
+    }
 }
 
 @Composable

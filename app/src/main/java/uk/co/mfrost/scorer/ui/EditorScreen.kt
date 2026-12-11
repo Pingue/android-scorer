@@ -91,7 +91,8 @@ fun EditorScreen(vm: AppViewModel, editor: EditorState) {
     var zoom by remember { mutableFloatStateOf(1f) }
     val snackbar = remember { SnackbarHostState() }
     val score = editor.score
-    val fileBase = score.title.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "score" }
+    val name = score.title.ifBlank { vm.entries.firstOrNull { it.id == editor.id }?.title ?: "Untitled score" }
+    val fileBase = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "score" }
 
     LaunchedEffect(editor.message) {
         editor.message?.let {
@@ -132,7 +133,7 @@ fun EditorScreen(vm: AppViewModel, editor: EditorState) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(score.title.ifBlank { "Untitled score" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = { vm.close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     IconButton(onClick = editor::undo, enabled = editor.canUndo) { Icon(Icons.AutoMirrored.Filled.Undo, "Undo") }

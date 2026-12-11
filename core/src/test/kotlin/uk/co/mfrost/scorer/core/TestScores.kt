@@ -12,6 +12,9 @@ object TestScores {
 
     fun twoParts(): Score = MusicXmlReader.read(resource("two-parts.musicxml"))
 
+    /** One voice with lyrics, dynamics, words and hand-made beams (only the last two notes of measure 1 are beamed). */
+    fun song(): Score = MusicXmlReader.read(resource("song.musicxml"))
+
     fun blank(
         measures: Int = 4,
         time: TimeSignature = TimeSignature(4, 4),

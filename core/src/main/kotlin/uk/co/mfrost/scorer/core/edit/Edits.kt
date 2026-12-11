@@ -76,7 +76,7 @@ object Edits {
         }
 
         val events = overwrite(voice.events, measureLength, pos.onset, insert) ?: return null
-        var newScore = score.withVoice(pos.part, pos.measure, voice.copy(events = events))
+        var newScore = score.withVoice(pos.part, pos.measure, voice.copy(events = events.autoBeamed()))
         val eventIndex = Voice(pos.voice, pos.staff, events).onsets().indexOf(pos.onset)
         val selection = EventAddress(pos.part, pos.measure, pos.staff, pos.voice, eventIndex)
 
@@ -108,7 +108,9 @@ object Edits {
             return EditResult(score.withEvent(addr, event.copy(notes = event.notes.filterIndexed { i, _ -> i != noteIndex })), addr)
         }
         if (event is Rest) return null
-        return EditResult(score.withEvent(addr, Rest(event.duration)), addr)
+        val voice = score.voiceAt(addr) ?: return null
+        val events = voice.events.toMutableList().also { it[addr.event] = Rest(event.duration) }
+        return EditResult(score.withVoice(addr.part, addr.measure, voice.copy(events = events.autoBeamed())), addr)
     }
 
     /** Changes the event's length, overwriting following events or filling with rests. */
@@ -128,7 +130,7 @@ object Edits {
         // remove the old event first by overwriting its whole span with rests.
         val cleared = overwrite(voice.events, measureLength, onset, restsFor(onset, event.length) ?: return null) ?: return null
         val events = overwrite(cleared, measureLength, onset, listOf(replaced)) ?: return null
-        val newScore = score.withVoice(addr.part, addr.measure, voice.copy(events = events))
+        val newScore = score.withVoice(addr.part, addr.measure, voice.copy(events = events.autoBeamed()))
         val index = Voice(voice.number, voice.staff, events).onsets().indexOf(onset)
         return EditResult(newScore, addr.copy(event = index))
     }
@@ -277,6 +279,13 @@ object Edits {
     // ---- Helpers ---------------------------------------------------------------
 
     /**
+     * Drops hand-made beam marks once a voice's rhythm changes: a beam group
+     * from an imported file no longer fits, so the voice is beamed by the time
+     * signature instead.
+     */
+    private fun List<Event>.autoBeamed(): List<Event> = map { if (it is Chord && it.beam != null) it.copy(beam = null) else it }
+
+    /**
      * Replaces the span [start, start + length of insert) of a voice with
      * [insert]. Events straddling the start are shortened (chords stay tied
      * across the cut); events straddling the end turn into rests for their
@@ -314,7 +323,7 @@ object Edits {
             is Rest -> pieces.map { Rest(it, hidden = e.hidden) }
             is Chord -> pieces.mapIndexed { i, d ->
                 val tied = i < pieces.lastIndex
-                Chord(e.notes.map { it.copy(tieStart = tied) }, d)
+                Chord(e.notes.map { it.copy(tieStart = tied) }, d, lyrics = if (i == 0) e.lyrics else emptyList(), stem = e.stem)
             }
         }
     }

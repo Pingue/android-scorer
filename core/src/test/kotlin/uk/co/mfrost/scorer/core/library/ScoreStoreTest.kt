@@ -35,12 +35,16 @@ class ScoreStoreTest {
     }
 
     @Test
-    fun `import names untitled scores after the file`() {
+    fun `import lists untitled scores by file name without titling them`() {
         val store = ScoreStore(tempDir())
         val xml = String(TestScores.resource("two-parts.musicxml")).replace("<work><work-title>Test Piece</work-title></work>", "")
         val id = store.import(xml.toByteArray(), "my-file")
         assertEquals("my-file", store.entry(id)?.title)
-        assertTrue(store.file(id).readText().contains("<work-title>my-file</work-title>"))
+        assertTrue("<work-title>" !in store.file(id).readText())
+        assertEquals("", store.load(id).title)
+        // Saving edits keeps the listed name.
+        store.save(id, store.load(id))
+        assertEquals("my-file", store.entry(id)?.title)
     }
 
     @Test

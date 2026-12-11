@@ -9,8 +9,7 @@ import androidx.core.content.res.ResourcesCompat
 import uk.co.mfrost.scorer.R
 import uk.co.mfrost.scorer.core.layout.Prim
 import uk.co.mfrost.scorer.core.layout.Tag
-import kotlin.math.hypot
-import kotlin.math.min
+import uk.co.mfrost.scorer.core.layout.TieGeometry
 
 /**
  * Draws [Prim]s from the core layout engine onto an Android [Canvas], using
@@ -82,22 +81,15 @@ class ScoreRenderer(context: Context) {
         }
     }
 
-    /** A tie: a crescent filled between two quadratic curves, thicker in the middle. */
+    /** A tie: the crescent from [TieGeometry], filled. */
     private fun drawTie(canvas: Canvas, p: Prim.Arc, space: Float, color: Int) {
-        val length = hypot(p.x2 - p.x1, p.y2 - p.y1)
-        val bulge = min(1.4f, 0.35f + length * 0.08f) * if (p.up) -1f else 1f
-        val mx = (p.x1 + p.x2) / 2 * space
-        val my = (p.y1 + p.y2) / 2 * space
+        val (outer, inner) = TieGeometry.curves(p)
         fillPaint.color = color
         path.reset()
-        path.moveTo(p.x1 * space, p.y1 * space)
-        path.quadTo(mx, my + bulge * space, p.x2 * space, p.y2 * space)
-        path.quadTo(mx, my + (bulge - TIE_THICKNESS * if (p.up) -1f else 1f) * space, p.x1 * space, p.y1 * space)
+        path.moveTo(outer.x0 * space, outer.y0 * space)
+        path.cubicTo(outer.x1 * space, outer.y1 * space, outer.x2 * space, outer.y2 * space, outer.x3 * space, outer.y3 * space)
+        path.cubicTo(inner.x2 * space, inner.y2 * space, inner.x1 * space, inner.y1 * space, inner.x0 * space, inner.y0 * space)
         path.close()
         canvas.drawPath(path, fillPaint)
-    }
-
-    private companion object {
-        const val TIE_THICKNESS = 0.3f
     }
 }

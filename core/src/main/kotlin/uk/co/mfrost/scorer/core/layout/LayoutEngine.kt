@@ -6,12 +6,17 @@ import uk.co.mfrost.scorer.core.model.Barline
 import uk.co.mfrost.scorer.core.model.Chord
 import uk.co.mfrost.scorer.core.model.Clef
 import uk.co.mfrost.scorer.core.model.ClefSign
+import uk.co.mfrost.scorer.core.model.Direction
+import uk.co.mfrost.scorer.core.model.DirectionContent
 import uk.co.mfrost.scorer.core.model.DurationType
 import uk.co.mfrost.scorer.core.model.Fraction
 import uk.co.mfrost.scorer.core.model.Grouping
 import uk.co.mfrost.scorer.core.model.KeySignature
+import uk.co.mfrost.scorer.core.model.Lyric
+import uk.co.mfrost.scorer.core.model.Placement
 import uk.co.mfrost.scorer.core.model.Rest
 import uk.co.mfrost.scorer.core.model.Score
+import uk.co.mfrost.scorer.core.model.StemDirection
 import uk.co.mfrost.scorer.core.model.Step
 import uk.co.mfrost.scorer.core.model.TimeSignature
 import uk.co.mfrost.scorer.core.model.TimeSymbol
@@ -120,7 +125,8 @@ object LayoutEngine {
                             beamGroups[Triple(pi, mi, voice.number)] = groups
                             val groupDir = HashMap<Int, Boolean>()
                             for (g in groups) {
-                                val up = forced[voice.number] ?: run {
+                                val marked = g.indices.firstNotNullOfOrNull { (voice.events[it] as Chord).stem }
+                                val up = marked?.let { it == StemDirection.UP } ?: forced[voice.number] ?: run {
                                     val mean = g.indices.map { i ->
                                         val c = voice.events[i] as Chord
                                         val ys = c.notes.map { yOf(it.pitch.diatonic, clef) }
@@ -134,7 +140,8 @@ object LayoutEngine {
                                 if (e !is Chord) return@forEachIndexed
                                 val addr = EventAddress(pi, mi, staff, voice.number, ei)
                                 val ys = e.notes.map { yOf(it.pitch.diatonic, clef) }
-                                val up = groupDir[ei] ?: forced[voice.number] ?: ((ys.max() - 2f) > (2f - ys.min()))
+                                val up = groupDir[ei] ?: e.stem?.let { it == StemDirection.UP } ?: forced[voice.number]
+                                    ?: ((ys.max() - 2f) > (2f - ys.min()))
                                 val acc = e.notes.indices.mapNotNull { ni ->
                                     accidentals[uk.co.mfrost.scorer.core.model.NoteKey(voice.number, ei, ni)]?.let { ni to it }
                                 }.toMap()
@@ -234,6 +241,10 @@ object LayoutEngine {
                             w = s.rightExtent
                             if (s.leftExtent > 0f) pre[t] = max(pre[t] ?: 0f, s.leftExtent)
                         }
+                        // Syllables are centred on their notes, so neighbours share the room between them.
+                        for (l in e.lyrics) {
+                            w = max(w, textWidth(l.text, LYRIC_SIZE) + if (l.syllabic.continues) LYRIC_HYPHEN_ROOM else LYRIC_GAP)
+                        }
                     }
                     minWidth[t] = max(minWidth[t] ?: 0f, w + MIN_NOTE_GAP)
                 }
@@ -315,14 +326,39 @@ object LayoutEngine {
         val hits = mutableListOf<EventHit>()
         var minY = 0f
         var maxY = 4f
+        /** Extent since the last [startMeasure], so text can sit close to the music under it. */
+        var measureMinY = 0f
+        var measureMaxY = 4f
+        val extents = mutableListOf<MeasureExtent>()
+        val directions = mutableListOf<PlacedDirection>()
+        val lyricNotes = mutableListOf<LyricNote>()
 
         fun extend(vararg ys: Float) {
             for (y in ys) {
                 minY = min(minY, y)
                 maxY = max(maxY, y)
+                measureMinY = min(measureMinY, y)
+                measureMaxY = max(measureMaxY, y)
             }
         }
+
+        fun startMeasure() {
+            measureMinY = 0f
+            measureMaxY = 4f
+        }
+
+        fun endMeasure(x0: Float, x1: Float) {
+            extents += MeasureExtent(x0, x1, measureMinY, measureMaxY)
+        }
     }
+
+    private class MeasureExtent(val x0: Float, val x1: Float, val top: Float, val bottom: Float)
+
+    /** A direction and the x of the rhythmic position it belongs to. */
+    private class PlacedDirection(val direction: Direction, val x: Float)
+
+    /** A chord drawn on a staff, with its syllables (if any), for laying out lyric lines. */
+    private class LyricNote(val voice: Int, val center: Float, val right: Float, val lyrics: List<Lyric>)
 
     private class PendingTie(val midi: Int, val x: Float, val y: Float, val up: Boolean, val tag: Tag)
 
@@ -421,23 +457,28 @@ object LayoutEngine {
                         }
                         measure.attributes?.time?.let { drawTime(c, it, cx) }
                     }
-                    if (staff == 1 && pi == 0) {
-                        measure.tempo?.let { drawTempo(c, it, pos.contentStart) }
-                        if (mi == range.first && mi > 0) {
-                            c.prims += Prim.Text(measure.number, x0, -1.6f, MEASURE_NUMBER_SIZE, italic = true)
-                            c.extend(-2.8f)
-                        }
+                    if (staff == 1 && pi == 0 && mi == range.first && mi > 0) {
+                        c.prims += Prim.Text(measure.number, x0, -1.6f, MEASURE_NUMBER_SIZE, italic = true)
+                        c.extend(-2.8f)
                     }
+                    c.startMeasure()
+                    if (staff == 1 && pi == 0) measure.tempo?.let { drawTempo(c, it, pos.contentStart) }
                     val slot = MeasureSlot(mi, pos.start, pos.end, pos.onsetX)
                     val forced = shapes.forcedStems[Triple(pi, mi, staff)].orEmpty()
                     for (voice in measure.voices.filter { it.staff == staff }) {
                         drawVoice(c, shapes, pi, mi, voice, clef, slot, pos.contentStart, forced[voice.number], pendingTies)
+                    }
+                    c.endMeasure(pos.start, pos.end)
+                    for (d in measure.directions) {
+                        if (d.staff == staff) c.directions += PlacedDirection(d, xAt(slot, d.offset, measure.length(mctx.time)))
                     }
                 }
                 // Ties that continue onto the next system run to the end of this one.
                 for (ties in pendingTies.values) for (t in ties) {
                     c.prims += Prim.Arc(t.x, t.y, systemEnd + 0.5f, t.y, t.up, t.tag)
                 }
+                drawDirections(c)
+                drawLyrics(c, systemEnd)
             }
         }
 
@@ -542,6 +583,7 @@ object LayoutEngine {
                     val s = shapes.chords[addr] ?: return@forEachIndexed
                     val end = drawChord(c, s, addr, x, voice, ei)
                     if (end != null) stemEnds[ei] = end
+                    c.lyricNotes += LyricNote(voice.number, x + s.headWidth / 2, x + s.headWidth + max(0f, s.headOffsets.max()), e.lyrics)
                     // Ties into this chord from the previous one. Each ends on the note of the same
                     // pitch, or else the nearest remaining note, at that note's own height (a clef
                     // change or a tie between different pitches moves the end point).
@@ -749,6 +791,121 @@ object LayoutEngine {
         }
     }
 
+    /** x of a point in a measure, between rhythmic positions if it falls between them (e.g. beat 2 under a half note). */
+    private fun xAt(slot: MeasureSlot, t: Fraction, measureLength: Fraction): Float {
+        val before = slot.onsets.lastOrNull { it.first <= t } ?: return slot.onsets.firstOrNull()?.second ?: slot.x0
+        if (before.first == t) return before.second
+        val (t1, x1) = slot.onsets.firstOrNull { it.first > t } ?: (measureLength to slot.x1)
+        if (t1 <= before.first) return before.second
+        return before.second + (x1 - before.second) * ((t - before.first) / (t1 - before.first)).toDouble().toFloat()
+    }
+
+    /**
+     * Dynamics and words, above or below the staff as the score asks. Each
+     * clears the music in the measures it spans; items that would collide on
+     * one line move to the next line out.
+     */
+    private fun drawDirections(c: StaffCanvas) {
+        val lineEnds = HashMap<Placement, MutableList<Float>>()
+        for (item in c.directions) {
+            val content = item.direction.content
+            val width = when (content) {
+                is DirectionContent.Dynamic -> dynamicWidth(content.marking)
+                is DirectionContent.Words -> textWidth(content.text, WORDS_SIZE, content.bold)
+            }
+            // Dynamics centre on the note; words start at it.
+            val x0 = if (content is DirectionContent.Dynamic) item.x + Glyphs.noteheadWidth(DurationType.QUARTER) / 2 - width / 2 else item.x
+            val x1 = x0 + width
+            val placement = item.direction.placement
+            val ends = lineEnds.getOrPut(placement) { mutableListOf() }
+            var line = ends.indexOfFirst { it + DIRECTION_GAP <= x0 }
+            if (line < 0) {
+                ends += x1
+                line = ends.lastIndex
+            } else {
+                ends[line] = x1
+            }
+            val under = c.extents.filter { it.x1 > x0 && it.x0 < x1 }
+            val baseline = if (placement == Placement.ABOVE) {
+                min(under.minOfOrNull { it.top } ?: 0f, 0f) - ABOVE_CLEARANCE - line * DIRECTION_LINE
+            } else {
+                max(under.maxOfOrNull { it.bottom } ?: 4f, 4f) + BELOW_CLEARANCE + line * DIRECTION_LINE
+            }
+            when (content) {
+                is DirectionContent.Dynamic -> drawDynamic(c, content.marking, x0, baseline)
+                is DirectionContent.Words ->
+                    c.prims += Prim.Text(content.text, x0, baseline, WORDS_SIZE, bold = content.bold, italic = content.italic)
+            }
+            c.extend(baseline - 1.8f, baseline + 0.7f)
+        }
+    }
+
+    private fun dynamicWidth(marking: String): Float =
+        marking.sumOf { ch -> Glyphs.dynamicBounds(ch)?.let { (l, r) -> (r - l - DYNAMIC_KERN).toDouble() } ?: (WORDS_SIZE * 0.5) }.toFloat()
+
+    /** Spells a dynamic with SMuFL's dynamic letters (letters without a glyph fall back to text). */
+    private fun drawDynamic(c: StaffCanvas, marking: String, x: Float, baseline: Float) {
+        var cursor = x
+        for (ch in marking) {
+            val glyph = Glyphs.dynamic(ch)
+            val bounds = Glyphs.dynamicBounds(ch)
+            if (glyph == null || bounds == null) {
+                c.prims += Prim.Text("$ch", cursor, baseline, WORDS_SIZE, bold = true, italic = true)
+                cursor += WORDS_SIZE * 0.5f
+                continue
+            }
+            val (left, right) = bounds
+            c.prims += Prim.Glyph(glyph, cursor - left, baseline)
+            cursor += right - left - DYNAMIC_KERN
+        }
+    }
+
+    /**
+     * Lyric lines below the staff, one per verse, level across the system.
+     * Syllables centre on their notes; a hyphen joins the parts of a word and
+     * an extender line runs under a melisma.
+     */
+    private fun drawLyrics(c: StaffCanvas, systemEnd: Float) {
+        val verses = c.lyricNotes.flatMap { n -> n.lyrics.map { it.number } }.distinct().sorted()
+        if (verses.isEmpty()) return
+        val firstBaseline = c.maxY + LYRIC_CLEARANCE
+        val hyphenY = -LYRIC_SIZE * 0.25f
+        verses.forEachIndexed { vi, verse ->
+            val y = firstBaseline + vi * LYRIC_LINE
+            for ((_, notes) in c.lyricNotes.groupBy { it.voice }) {
+                var prev: Lyric? = null
+                var prevRight = 0f
+                var lastNoteRight = 0f
+                fun finishPrevious(nextLeft: Float?) {
+                    val p = prev ?: return
+                    if (p.syllabic.continues) {
+                        val mid = if (nextLeft != null) (prevRight + nextLeft) / 2 else min(prevRight + LYRIC_HYPHEN_ROOM / 2, systemEnd)
+                        c.prims += Prim.Line(mid - HYPHEN_WIDTH / 2, y + hyphenY, mid + HYPHEN_WIDTH / 2, y + hyphenY, HYPHEN_THICKNESS)
+                    } else if (p.extend && lastNoteRight > prevRight + 0.4f) {
+                        c.prims += Prim.Line(prevRight + 0.2f, y, lastNoteRight, y, HYPHEN_THICKNESS)
+                    }
+                }
+                for (n in notes) {
+                    val lyric = n.lyrics.firstOrNull { it.number == verse }
+                    if (lyric != null) {
+                        val w = textWidth(lyric.text, LYRIC_SIZE)
+                        finishPrevious(n.center - w / 2)
+                        c.prims += Prim.Text(lyric.text, n.center, y, LYRIC_SIZE, Prim.Align.CENTER)
+                        prev = lyric
+                        prevRight = n.center + w / 2
+                    }
+                    lastNoteRight = n.right
+                }
+                finishPrevious(null)
+            }
+        }
+        c.extend(firstBaseline + (verses.size - 1) * LYRIC_LINE + 0.8f)
+    }
+
+    /** Rough advance of [text] in the renderer's serif face; there are no font metrics in `:core`. */
+    internal fun textWidth(text: String, size: Float, bold: Boolean = false): Float =
+        text.length * size * if (bold) 0.56f else 0.5f
+
     private fun drawBarline(prims: MutableList<Prim>, x: Float, top: Float, bottom: Float, barline: Barline) {
         when (barline) {
             Barline.REGULAR -> prims += Prim.Line(x, top, x, bottom, Glyphs.THIN_BARLINE)
@@ -859,6 +1016,19 @@ object LayoutEngine {
     }
 
     private const val MARGIN = 1f
+    private const val LYRIC_SIZE = 1.8f
+    private const val LYRIC_LINE = 2.6f
+    private const val LYRIC_CLEARANCE = 2.6f
+    private const val LYRIC_GAP = 0.6f
+    private const val LYRIC_HYPHEN_ROOM = 1.6f
+    private const val HYPHEN_WIDTH = 0.6f
+    private const val HYPHEN_THICKNESS = 0.12f
+    private const val WORDS_SIZE = 1.7f
+    private const val DIRECTION_GAP = 0.6f
+    private const val DIRECTION_LINE = 2.4f
+    private const val ABOVE_CLEARANCE = 1.2f
+    private const val BELOW_CLEARANCE = 2.2f
+    private const val DYNAMIC_KERN = 0.1f
     private const val NATURAL_ADVANCE = 0.8f
     private const val TIE_OFFSET = 0.6f
     private const val BRACE_ROOM = 1.6f

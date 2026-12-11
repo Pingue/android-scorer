@@ -1,9 +1,9 @@
 package uk.co.mfrost.scorer.core.model
 
 /**
- * Beam and tuplet grouping for a voice. Computed rather than stored, so notes
- * entered in the editor are beamed exactly like imported ones and the
- * MusicXML writer emits the same beams the screen shows.
+ * Beam and tuplet grouping for a voice. Beams are computed from the time
+ * signature unless an imported file marked them by hand ([Chord.beam]), and
+ * the MusicXML writer emits the same beams the screen shows.
  */
 object Grouping {
 
@@ -20,10 +20,58 @@ object Grouping {
     }
 
     /**
-     * Groups of 2+ consecutive chords of an eighth or shorter that fall in the same
-     * beat group of [time]. Rests break beams.
+     * Beam groups for a voice. Chords carrying a [BeamMark] from an imported
+     * file are grouped exactly as marked; the rest are grouped automatically
+     * (see [autoBeams]). Groups come back in order.
      */
-    fun beams(voice: Voice, time: TimeSignature): List<Group> {
+    fun beams(voice: Voice, time: TimeSignature): List<Group> =
+        (explicitBeams(voice) + autoBeams(voice, time)).sortedBy { it.first }
+
+    /**
+     * Clears beam marks that say no more than automatic beaming would, so a
+     * file this app wrote reads back as the same model, and only genuinely
+     * hand-beamed voices keep their marks.
+     */
+    fun withoutRedundantBeams(voice: Voice, time: TimeSignature): Voice {
+        if (voice.events.none { it is Chord && it.beam != null }) return voice
+        val cleared = voice.copy(events = voice.events.map { if (it is Chord) it.copy(beam = null) else it })
+        return if (beams(cleared, time) == beams(voice, time)) cleared else voice
+    }
+
+    private fun beamable(e: Event) = e is Chord && e.duration.type.flags >= 1
+
+    private fun explicitBeams(voice: Voice): List<Group> {
+        val groups = mutableListOf<Group>()
+        var start = -1
+        fun close(end: Int) {
+            if (start >= 0 && end > start) groups += Group(start, end)
+            start = -1
+        }
+        voice.events.forEachIndexed { i, e ->
+            val mark = (e as? Chord)?.beam
+            if (mark == null || mark == BeamMark.NONE || !beamable(e)) {
+                close(i - 1)
+                return@forEachIndexed
+            }
+            when (mark) {
+                BeamMark.BEGIN -> {
+                    close(i - 1)
+                    start = i
+                }
+                BeamMark.CONTINUE -> if (start < 0) start = i
+                BeamMark.END -> if (start >= 0) close(i)
+                BeamMark.NONE -> Unit
+            }
+        }
+        close(voice.events.lastIndex)
+        return groups
+    }
+
+    /**
+     * Groups of 2+ consecutive unmarked chords of an eighth or shorter that
+     * fall in the same beat group of [time]. Rests and marked chords break beams.
+     */
+    private fun autoBeams(voice: Voice, time: TimeSignature): List<Group> {
         val onsets = voice.onsets()
         val unit = time.beamGroup
         val groups = mutableListOf<Group>()
@@ -36,8 +84,7 @@ object Grouping {
         }
 
         voice.events.forEachIndexed { i, e ->
-            val beamable = e is Chord && e.duration.type.flags >= 1
-            if (!beamable) {
+            if (!beamable(e) || (e as Chord).beam != null) {
                 close(i - 1)
                 return@forEachIndexed
             }

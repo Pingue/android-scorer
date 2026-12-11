@@ -19,6 +19,7 @@ import uk.co.mfrost.scorer.ScorerApp
 import uk.co.mfrost.scorer.core.edit.Instrument
 import uk.co.mfrost.scorer.core.edit.Templates
 import uk.co.mfrost.scorer.core.library.ScoreEntry
+import uk.co.mfrost.scorer.core.library.ScoreStore
 import uk.co.mfrost.scorer.core.midi.MidiWriter
 import uk.co.mfrost.scorer.core.midi.PlaybackTimeline
 import uk.co.mfrost.scorer.core.model.KeySignature
@@ -29,6 +30,8 @@ import uk.co.mfrost.scorer.export.PdfExporter
 import uk.co.mfrost.scorer.playback.MidiPlayer
 import uk.co.mfrost.scorer.sync.DriveSync
 import uk.co.mfrost.scorer.sync.SyncCoordinator
+import uk.co.mfrost.scorer.ui.theme.ThemeMode
+import uk.co.mfrost.scorer.ui.theme.ThemePreferences
 
 /** Export formats offered from the editor. */
 enum class ExportFormat(val extension: String, val mimeType: String) {
@@ -46,7 +49,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = ScorerApp.store(app)
     val drive = DriveSync(app, store)
     private val player = MidiPlayer(app)
+    private val themePreferences = ThemePreferences(app)
 
+    var themeMode by mutableStateOf(themePreferences.load())
+        private set
     var entries by mutableStateOf<List<ScoreEntry>>(emptyList())
         private set
     var editor by mutableStateOf<EditorState?>(null)
@@ -132,6 +138,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    fun selectTheme(mode: ThemeMode) {
+        themeMode = mode
+        themePreferences.save(mode)
+    }
+
     fun open(id: String) = viewModelScope.launch {
         val score = withContext(Dispatchers.IO) { runCatching { store.load(id) } }
         score.fold(
@@ -156,7 +167,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun duplicate(id: String) = viewModelScope.launch {
         withContext(Dispatchers.IO) {
             val score = store.load(id)
-            store.create(score.copy(title = "${score.title} (copy)"))
+            if (score.title.isBlank()) store.create(score, "${store.entry(id)?.title ?: ScoreStore.UNTITLED} (copy)")
+            else store.create(score.copy(title = "${score.title} (copy)"))
         }
         refresh()
     }
