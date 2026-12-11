@@ -158,8 +158,11 @@ class LayoutEngineTest {
         for (m in 0..10) score = Edits.toggleTie(score, EventAddress(0, m, 1, 1, 0))!!.score
         val systems = LayoutEngine.layout(score, LayoutOptions(width = 50f, showHeader = false)).systems
         assertTrue(systems.size > 1)
-        // Every system but the first starts with an incoming tie before its first note.
-        for (system in systems.drop(1)) {
+        // Every system that starts right after a tied note opens with an incoming tie.
+        // (Entering into the last measure appended an empty, untied one.)
+        val continued = systems.filter { it.firstMeasure in 1..11 }
+        assertTrue(continued.isNotEmpty())
+        for (system in continued) {
             val firstNoteX = system.measures.first().xOf(Fraction.ZERO)
             assertTrue(system.prims.any { it is Prim.Arc && it.x1 < firstNoteX && it.x2 <= firstNoteX })
         }
