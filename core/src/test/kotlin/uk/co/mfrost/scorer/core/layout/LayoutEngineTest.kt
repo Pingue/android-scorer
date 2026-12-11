@@ -174,4 +174,47 @@ class LayoutEngineTest {
         assertEquals(listOf(listOf(0), listOf(1)), Pagination.paginate(0f, listOf(80f, 10f), 50f))
         assertEquals(listOf(emptyList<Int>()), Pagination.paginate(5f, emptyList(), 50f))
     }
+
+    @Test
+    fun `lyrics sit on one line below the staff joined by hyphens`() {
+        val system = LayoutEngine.layout(TestScores.song(), LayoutOptions(width = 120f, showHeader = false)).systems.single()
+        val top = system.staves.single().top
+        val words = system.prims.filterIsInstance<Prim.Text>().filter { it.align == Prim.Align.CENTER }
+        assertEquals(listOf("Hel", "lo", "my", "dar", "ling", "home"), words.map { it.text })
+        assertEquals(1, words.map { it.y }.distinct().size)
+        assertTrue(words.first().y > top + 4f + 2f)
+        // "Hel-lo" and "dar-ling" each get a hyphen ("home" is extended, but has no later notes to extend over).
+        val lyricLines = system.prims.filterIsInstance<Prim.Line>().filter { it.tag == null && it.y1 == it.y2 && it.y1 > top + 5f }
+        assertEquals(2, lyricLines.size)
+        val hyphen = lyricLines.minBy { it.x1 }
+        assertTrue(hyphen.x1 > words[0].x && hyphen.x2 < words[1].x)
+    }
+
+    @Test
+    fun `hand beams leave other notes flagged`() {
+        val system = LayoutEngine.layout(TestScores.song(), LayoutOptions(width = 120f, showHeader = false)).systems.single()
+        val flags = system.prims.filterIsInstance<Prim.Glyph>().filter { it.char in Glyphs.flag(1, true)..Glyphs.flag(4, false) }
+        assertEquals(3, flags.size)
+        assertEquals(2, system.prims.count { it is Prim.Beam })
+    }
+
+    @Test
+    fun `dynamics and words are placed by the score`() {
+        val system = LayoutEngine.layout(TestScores.song(), LayoutOptions(width = 120f, showHeader = false)).systems.single()
+        val top = system.staves.single().top
+        val words = system.prims.filterIsInstance<Prim.Text>().single { it.text == "Slowly, softly." }
+        assertTrue(words.bold && words.y < top)
+        val piano = system.prims.filterIsInstance<Prim.Glyph>().single { it.char == Glyphs.dynamic('p') }
+        assertTrue(piano.y < top)
+        // The words and the p start together, so they stack rather than overlap.
+        assertTrue(piano.y != words.y)
+        val m = system.prims.filterIsInstance<Prim.Glyph>().single { it.char == Glyphs.dynamic('m') }
+        val f = system.prims.filterIsInstance<Prim.Glyph>().single { it.char == Glyphs.dynamic('f') }
+        assertTrue(m.y > top + 4f && m.y == f.y && f.x > m.x)
+        // mf is on beat 2 of measure 2, after the half note's start.
+        val m2 = system.measures.single { it.index == 1 }
+        assertTrue(m.x > m2.xOf(Fraction.ZERO))
+        // No tempo mark, since the file has none.
+        assertTrue(system.prims.none { it is Prim.Glyph && it.char == Glyphs.MET_NOTE_QUARTER_UP })
+    }
 }

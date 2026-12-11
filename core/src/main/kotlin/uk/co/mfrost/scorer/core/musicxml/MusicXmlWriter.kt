@@ -6,14 +6,18 @@ import uk.co.mfrost.scorer.core.model.Barline
 import uk.co.mfrost.scorer.core.model.Chord
 import uk.co.mfrost.scorer.core.model.Clef
 import uk.co.mfrost.scorer.core.model.ClefSign
+import uk.co.mfrost.scorer.core.model.Direction
+import uk.co.mfrost.scorer.core.model.DirectionContent
 import uk.co.mfrost.scorer.core.model.Fraction
 import uk.co.mfrost.scorer.core.model.Grouping
 import uk.co.mfrost.scorer.core.model.Measure
 import uk.co.mfrost.scorer.core.model.Note
 import uk.co.mfrost.scorer.core.model.NoteKey
 import uk.co.mfrost.scorer.core.model.Part
+import uk.co.mfrost.scorer.core.model.Placement
 import uk.co.mfrost.scorer.core.model.Rest
 import uk.co.mfrost.scorer.core.model.Score
+import uk.co.mfrost.scorer.core.model.StemDirection
 import uk.co.mfrost.scorer.core.model.TimeSignature
 import uk.co.mfrost.scorer.core.model.TimeSymbol
 import uk.co.mfrost.scorer.core.model.Voice
@@ -99,8 +103,9 @@ object MusicXmlWriter {
             if (mi == 0 || (attrs != null && !attrs.isEmpty)) {
                 writeAttributes(x, attrs ?: Attributes(), part, divisions, first = mi == 0)
             }
-            val tempo = measure.tempo ?: if (mi == 0 && score.parts.first() === part) score.tempoAt(0) else null
-            if (tempo != null && score.parts.first() === part) writeTempo(x, tempo)
+            // Only tempos the score sets are written; playback falls back to the default.
+            if (measure.tempo != null && score.parts.first() === part) writeTempo(x, measure.tempo)
+            for (d in measure.directions) writeDirection(x, d, part, divisions)
 
             val ctx = part.contextAt(mi)
             val accidentals = (1..part.staves).associateWith { s ->
@@ -143,6 +148,30 @@ object MusicXmlWriter {
         x.close()
         x.close()
         x.empty("sound", "tempo" to text)
+        x.close()
+    }
+
+    /** Written at the start of the measure, so [Direction.offset] becomes the `<offset>`. */
+    private fun writeDirection(x: Xml, d: Direction, part: Part, divisions: Long) {
+        x.open("direction", "placement" to if (d.placement == Placement.ABOVE) "above" else "below")
+        x.open("direction-type")
+        when (val c = d.content) {
+            is DirectionContent.Dynamic -> {
+                x.open("dynamics")
+                if (c.marking in STANDARD_DYNAMICS) x.empty(c.marking)
+                else x.leaf("other-dynamics", c.marking)
+                x.close()
+            }
+            is DirectionContent.Words -> {
+                val attrs = mutableListOf<Pair<String, String>>()
+                if (c.bold) attrs += "font-weight" to "bold"
+                if (c.italic) attrs += "font-style" to "italic"
+                x.leaf("words", c.text, *attrs.toTypedArray())
+            }
+        }
+        x.close()
+        if (d.offset.isPositive) x.leaf("offset", "${toDivisions(d.offset, divisions)}")
+        if (part.staves > 1) x.leaf("staff", "${d.staff}")
         x.close()
     }
 
@@ -254,6 +283,7 @@ object MusicXmlWriter {
                     x.leaf("normal-notes", "${it.normal}")
                     x.close()
                 }
+                (event as? Chord)?.stem?.let { x.leaf("stem", if (it == StemDirection.UP) "up" else "down") }
                 if (part.staves > 1) x.leaf("staff", "${voice.staff}")
                 if (ni == 0) {
                     beamKinds[ei]?.forEachIndexed { level, kind ->
@@ -261,6 +291,15 @@ object MusicXmlWriter {
                     }
                 }
                 writeNotations(x, note, tieStop, ni == 0 && ei in tupletStarts, ni == 0 && ei in tupletStops)
+                if (ni == 0 && event is Chord) {
+                    for (l in event.lyrics) {
+                        x.open("lyric", "number" to "${l.number}")
+                        x.leaf("syllabic", l.syllabic.musicXml)
+                        x.leaf("text", l.text)
+                        if (l.extend) x.empty("extend")
+                        x.close()
+                    }
+                }
                 x.close()
             }
             tiedFromPrevious = if (event is Chord) event.notes.filter { it.tieStart }.map { it.pitch.midi }.toSet() else emptySet()
@@ -294,6 +333,12 @@ object MusicXmlWriter {
         2 -> "double-sharp"
         else -> "natural"
     }
+
+    /** The dynamics MusicXML has an element for; anything else is written as `<other-dynamics>`. */
+    private val STANDARD_DYNAMICS = setOf(
+        "p", "pp", "ppp", "pppp", "ppppp", "pppppp", "f", "ff", "fff", "ffff", "fffff", "ffffff",
+        "mp", "mf", "sf", "sfp", "sfpp", "fp", "rf", "rfz", "sfz", "sffz", "fz", "n", "pf", "sfzp",
+    )
 
     private fun toDivisions(length: Fraction, divisions: Long): Long {
         val f = length * 4 * Fraction.of(divisions, 1)

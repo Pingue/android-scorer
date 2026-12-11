@@ -100,6 +100,23 @@ object Glyphs {
         ClefSign.PERCUSSION -> PERCUSSION_CLEF
     }
 
+    /** SMuFL dynamic letter (`dynamicPiano` and friends) for p, m, f, r, s, z or n, or null. */
+    fun dynamic(letter: Char): Char? = DYNAMIC_LETTERS.indexOf(letter).takeIf { it >= 0 }?.let { '\uE520' + it }
+
+    /** Left and right edges of a dynamic letter relative to its origin (Bravura's glyph bounding boxes). */
+    fun dynamicBounds(letter: Char): Pair<Float, Float>? = when (letter) {
+        'p' -> -0.356f to 1.464f
+        'm' -> -0.08f to 1.784f
+        'f' -> -0.564f to 1.456f
+        'r' -> -0.08f to 1.108f
+        's' -> 0f to 0.916f
+        'z' -> -0.12f to 0.976f
+        'n' -> -0.092f to 1.232f
+        else -> null
+    }
+
+    private const val DYNAMIC_LETTERS = "pmfrszn"
+
     const val CLEF_WIDTH = 2.8f
     const val TIME_DIGIT_WIDTH = 1.8f
 }

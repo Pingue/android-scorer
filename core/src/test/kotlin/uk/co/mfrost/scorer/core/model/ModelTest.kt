@@ -3,6 +3,7 @@ package uk.co.mfrost.scorer.core.model
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ModelTest {
 
@@ -89,6 +90,26 @@ class ModelTest {
         assertEquals(listOf(Grouping.Group(0, 1), Grouping.Group(4, 5), Grouping.Group(6, 7)), groups)
         val compound = Grouping.beams(Voice(1, 1, List(6) { c }), TimeSignature(6, 8))
         assertEquals(listOf(Grouping.Group(0, 2), Grouping.Group(3, 5)), compound)
+    }
+
+    @Test
+    fun `hand beam marks override automatic grouping`() {
+        val e = NoteDuration(DurationType.EIGHTH)
+        fun c(mark: BeamMark?) = Chord(listOf(Note(Pitch(Step.C, 0, 5))), e, beam = mark)
+        // Marked: first two flagged, last two beamed across the beat. Unmarked chords still auto-beam.
+        val voice = Voice(1, 1, listOf(c(BeamMark.NONE), c(BeamMark.NONE), c(BeamMark.BEGIN), c(BeamMark.END), c(null), c(null)))
+        assertEquals(listOf(Grouping.Group(2, 3), Grouping.Group(4, 5)), Grouping.beams(voice, TimeSignature(3, 4)))
+    }
+
+    @Test
+    fun `redundant beam marks are dropped`() {
+        val e = NoteDuration(DurationType.EIGHTH)
+        fun c(mark: BeamMark?) = Chord(listOf(Note(Pitch(Step.C, 0, 5))), e, beam = mark)
+        val time = TimeSignature(2, 4)
+        val same = Voice(1, 1, listOf(c(BeamMark.BEGIN), c(BeamMark.END), c(BeamMark.BEGIN), c(BeamMark.END)))
+        assertTrue(Grouping.withoutRedundantBeams(same, time).events.all { (it as Chord).beam == null })
+        val hand = Voice(1, 1, listOf(c(BeamMark.NONE), c(BeamMark.NONE), c(BeamMark.BEGIN), c(BeamMark.END)))
+        assertEquals(hand, Grouping.withoutRedundantBeams(hand, time))
     }
 
     @Test

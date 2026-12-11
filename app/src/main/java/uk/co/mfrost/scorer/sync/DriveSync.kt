@@ -134,7 +134,7 @@ class DriveSync(private val context: Context, private val store: ScoreStore) {
         result
     }
 
-    private data class RemoteFile(val fileId: String, val scoreId: String, val updatedAt: Long)
+    private data class RemoteFile(val fileId: String, val scoreId: String, val updatedAt: Long, val name: String)
 
     private suspend fun runSync(account: Account): SyncResult = try {
         val token = withTimeoutOrNull(AUTH_TIMEOUT_MS) { getAuthToken(account) }
@@ -164,7 +164,7 @@ class DriveSync(private val context: Context, private val store: ScoreStore) {
                 is SyncAction.Download -> {
                     val r = remote.getValue(id)
                     log.add("Downloading $id")
-                    store.writeSynced(id, download(r.fileId, token), r.updatedAt)
+                    store.writeSynced(id, download(r.fileId, token), r.updatedAt, r.name)
                     changed += id
                     down++
                 }
@@ -230,7 +230,7 @@ class DriveSync(private val context: Context, private val store: ScoreStore) {
         var pageToken: String? = null
         do {
             val page = pageToken?.let { "&pageToken=${enc(it)}" } ?: ""
-            val body = String(get("$DRIVE_API/files?q=${enc(q)}&pageSize=1000&fields=nextPageToken,files(id,appProperties)&spaces=drive$page", token))
+            val body = String(get("$DRIVE_API/files?q=${enc(q)}&pageSize=1000&fields=nextPageToken,files(id,name,appProperties)&spaces=drive$page", token))
             val json = JSONObject(body)
             val files = json.optJSONArray("files") ?: JSONArray()
             for (i in 0 until files.length()) {
@@ -238,7 +238,12 @@ class DriveSync(private val context: Context, private val store: ScoreStore) {
                 val props = f.optJSONObject("appProperties") ?: continue
                 val scoreId = props.optString(PROP_SCORE_ID)
                 if (scoreId.isEmpty()) continue
-                out += RemoteFile(f.getString("id"), scoreId, props.optString(PROP_UPDATED_AT).toLongOrNull() ?: 0L)
+                out += RemoteFile(
+                    f.getString("id"),
+                    scoreId,
+                    props.optString(PROP_UPDATED_AT).toLongOrNull() ?: 0L,
+                    f.optString("name").removeSuffix(".musicxml"),
+                )
             }
             pageToken = json.optString("nextPageToken").ifEmpty { null }
         } while (pageToken != null)

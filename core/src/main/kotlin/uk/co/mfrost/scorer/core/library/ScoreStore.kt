@@ -46,34 +46,38 @@ class ScoreStore(private val dir: File, private val clock: () -> Long = System::
 
     fun readBytes(id: String): ByteArray = file(id).readBytes()
 
-    /** Creates a new score and returns its id. */
-    fun create(score: Score): String {
+    /** Creates a new score and returns its id. [displayName] lists it if it has no title. */
+    fun create(score: Score, displayName: String? = null): String {
         val id = UUID.randomUUID().toString()
-        save(id, score)
+        save(id, score, displayName = displayName)
         return id
     }
 
-    /** Imports MusicXML bytes (plain or `.mxl`), normalising them to this app's format. */
-    fun import(bytes: ByteArray, fallbackTitle: String): String {
-        val parsed = MusicXmlReader.read(bytes)
-        val score = if (parsed.title.isBlank()) parsed.copy(title = fallbackTitle) else parsed
-        return create(score)
-    }
+    /**
+     * Imports MusicXML bytes (plain or `.mxl`), normalising them to this app's
+     * format. A score without a title is listed as [fileName] but keeps no
+     * title of its own, so nothing is printed above the music that wasn't in the file.
+     */
+    fun import(bytes: ByteArray, fileName: String): String = create(MusicXmlReader.read(bytes), fileName)
 
-    fun save(id: String, score: Score, updatedAt: Long = clock()) = synchronized(lock) {
+    /** @param displayName the library name for an untitled score; by default it keeps the name it had. */
+    fun save(id: String, score: Score, updatedAt: Long = clock(), displayName: String? = null) = synchronized(lock) {
         writeAtomically(file(id), MusicXmlWriter.write(score).toByteArray(Charsets.UTF_8))
-        updateIndex { it[id] = ScoreEntry(id, score.title.ifBlank { UNTITLED }, score.composer, updatedAt) }
+        updateIndex { it[id] = ScoreEntry(id, listedTitle(score, it[id], displayName), score.composer, updatedAt) }
     }
 
     /**
      * Stores a file downloaded by sync as-is, keeping the remote timestamp so
      * the next sync pass sees both sides as equal.
      */
-    fun writeSynced(id: String, bytes: ByteArray, updatedAt: Long) = synchronized(lock) {
+    fun writeSynced(id: String, bytes: ByteArray, updatedAt: Long, displayName: String? = null) = synchronized(lock) {
         val score = MusicXmlReader.read(bytes)
         writeAtomically(file(id), bytes)
-        updateIndex { it[id] = ScoreEntry(id, score.title.ifBlank { UNTITLED }, score.composer, updatedAt) }
+        updateIndex { it[id] = ScoreEntry(id, listedTitle(score, it[id], displayName), score.composer, updatedAt) }
     }
+
+    private fun listedTitle(score: Score, existing: ScoreEntry?, displayName: String?): String =
+        score.title.ifBlank { displayName?.takeIf { it.isNotBlank() } ?: existing?.title ?: UNTITLED }
 
     fun delete(id: String) = synchronized(lock) {
         file(id).delete()

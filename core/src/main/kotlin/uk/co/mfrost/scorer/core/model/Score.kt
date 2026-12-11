@@ -77,6 +77,8 @@ data class Measure(
     val barline: Barline = Barline.REGULAR,
     /** A pickup (anacrusis) or other deliberately short measure, MusicXML's `implicit="yes"`. */
     val implicit: Boolean = false,
+    /** Dynamics and text attached to this measure, in onset order. */
+    val directions: List<Direction> = emptyList(),
 ) {
     /**
      * How long this measure actually lasts: the time signature's length, or for an
@@ -137,10 +139,64 @@ data class Rest(
 data class Chord(
     val notes: List<Note>,
     override val duration: NoteDuration,
+    val lyrics: List<Lyric> = emptyList(),
+    /**
+     * The level-1 beam as written in an imported file, or null to beam
+     * automatically by the time signature. Edits that change a voice's rhythm
+     * clear these marks, so the editor never has to keep hand-made groups consistent.
+     */
+    val beam: BeamMark? = null,
+    /** A stem direction fixed by the file, or null to choose one from the notes. */
+    val stem: StemDirection? = null,
 ) : Event {
     init {
         require(notes.isNotEmpty()) { "a chord needs at least one note" }
     }
+}
+
+/** How a chord takes part in a beam, as MusicXML's level-1 `<beam>` says (or [NONE] when a file beams by hand and leaves it out). */
+enum class BeamMark { BEGIN, CONTINUE, END, NONE }
+
+enum class StemDirection { UP, DOWN }
+
+/** A syllable under a note. [number] is the verse (1-based). */
+data class Lyric(
+    val text: String,
+    val syllabic: Syllabic = Syllabic.SINGLE,
+    val number: Int = 1,
+    /** True if a melisma line runs from this syllable over the following notes. */
+    val extend: Boolean = false,
+)
+
+/** Where a syllable sits in its word; decides whether a hyphen follows it. */
+enum class Syllabic(val musicXml: String) {
+    SINGLE("single"), BEGIN("begin"), MIDDLE("middle"), END("end");
+
+    /** True if the word continues on a later note, so a hyphen goes between. */
+    val continues: Boolean get() = this == BEGIN || this == MIDDLE
+
+    companion object {
+        fun parse(s: String?): Syllabic = entries.firstOrNull { it.musicXml == s?.trim() } ?: SINGLE
+    }
+}
+
+enum class Placement { ABOVE, BELOW }
+
+/** A marking attached to a point in a measure rather than to a note. */
+data class Direction(
+    /** Position within the measure. */
+    val offset: Fraction,
+    val staff: Int = 1,
+    val placement: Placement,
+    val content: DirectionContent,
+)
+
+sealed interface DirectionContent {
+    /** A dynamic such as `p`, `mf` or `sfz`, spelled with the letters MusicXML uses. */
+    data class Dynamic(val marking: String) : DirectionContent
+
+    /** Free text, such as an expression ("Langsam, innig.") or "cresc.". */
+    data class Words(val text: String, val bold: Boolean = false, val italic: Boolean = false) : DirectionContent
 }
 
 data class Note(

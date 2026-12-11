@@ -4,21 +4,29 @@ import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import uk.co.mfrost.scorer.core.model.Attributes
 import uk.co.mfrost.scorer.core.model.Barline
+import uk.co.mfrost.scorer.core.model.BeamMark
 import uk.co.mfrost.scorer.core.model.Chord
 import uk.co.mfrost.scorer.core.model.Clef
 import uk.co.mfrost.scorer.core.model.ClefSign
+import uk.co.mfrost.scorer.core.model.Direction
+import uk.co.mfrost.scorer.core.model.DirectionContent
 import uk.co.mfrost.scorer.core.model.DurationType
 import uk.co.mfrost.scorer.core.model.Event
 import uk.co.mfrost.scorer.core.model.Fraction
+import uk.co.mfrost.scorer.core.model.Grouping
 import uk.co.mfrost.scorer.core.model.KeySignature
+import uk.co.mfrost.scorer.core.model.Lyric
 import uk.co.mfrost.scorer.core.model.Measure
 import uk.co.mfrost.scorer.core.model.Note
 import uk.co.mfrost.scorer.core.model.NoteDuration
 import uk.co.mfrost.scorer.core.model.Part
 import uk.co.mfrost.scorer.core.model.Pitch
+import uk.co.mfrost.scorer.core.model.Placement
 import uk.co.mfrost.scorer.core.model.Rest
 import uk.co.mfrost.scorer.core.model.Score
+import uk.co.mfrost.scorer.core.model.StemDirection
 import uk.co.mfrost.scorer.core.model.Step
+import uk.co.mfrost.scorer.core.model.Syllabic
 import uk.co.mfrost.scorer.core.model.TimeSignature
 import uk.co.mfrost.scorer.core.model.TimeSymbol
 import uk.co.mfrost.scorer.core.model.Tuplet
@@ -37,9 +45,9 @@ class MusicXmlException(message: String, cause: Throwable? = null) : Exception(m
  * `.mxl`) into a [Score].
  *
  * Only what the model represents survives: notes, rests, chords, voices,
- * ties, dots, tuplets, clefs, key/time signatures, tempo and final/double
- * barlines. Grace notes, lyrics, dynamics, articulations, slurs and layout
- * hints are skipped.
+ * ties, dots, tuplets, beams, stem directions, lyrics, dynamics, text
+ * directions, clefs, key/time signatures, tempo and final/double barlines.
+ * Grace notes, articulations, slurs and layout positions are skipped.
  */
 object MusicXmlReader {
 
@@ -151,6 +159,9 @@ object MusicXmlReader {
         var transpose = 0
         var time = TimeSignature(4, 4)
         val measures = mutableListOf<Measure>()
+        // A part that beams anything by hand beams everything by hand: its
+        // unbeamed eighths are meant to have flags.
+        val handBeamed = el.getElementsByTagName("beam").length > 0
 
         for (m in el.children("measure")) {
             var attributes: Attributes? = null
@@ -160,6 +171,7 @@ object MusicXmlReader {
             // (staff, voice) -> placed events
             val voiceEvents = LinkedHashMap<Pair<Int, Int>, MutableList<Placed>>()
             var lastEvent: Placed? = null
+            val directions = mutableListOf<Direction>()
 
             for (child in m.childElements()) {
                 when (child.tagName) {
@@ -182,10 +194,15 @@ object MusicXmlReader {
                         val tieStart = child.children("tie").any { it.getAttribute("type") == "start" } ||
                             child.child("notations")?.children("tied")?.any { it.getAttribute("type") == "start" } == true
 
+                        val lyrics = readLyrics(child)
+
                         if (isChord && pitch != null && lastEvent?.event is Chord) {
                             val prev = lastEvent!!
                             val chord = prev.event as Chord
-                            prev.event = chord.copy(notes = chord.notes + Note(pitch, tieStart))
+                            prev.event = chord.copy(
+                                notes = chord.notes + Note(pitch, tieStart),
+                                lyrics = chord.lyrics.ifEmpty { lyrics },
+                            )
                             continue
                         }
 
@@ -201,7 +218,18 @@ object MusicXmlReader {
                             if (isMeasureRest) measureRest(time).copy(hidden = hidden)
                             else Rest(duration ?: NoteDuration.decomposeAllowingTriplets(length)?.first() ?: NoteDuration.QUARTER, hidden = hidden)
                         } else {
-                            Chord(listOf(Note(pitch, tieStart)), duration ?: NoteDuration.decomposeAllowingTriplets(length)?.first() ?: NoteDuration.QUARTER)
+                            val d = duration ?: NoteDuration.decomposeAllowingTriplets(length)?.first() ?: NoteDuration.QUARTER
+                            Chord(
+                                notes = listOf(Note(pitch, tieStart)),
+                                duration = d,
+                                lyrics = lyrics,
+                                beam = readBeam(child) ?: if (handBeamed && d.type.flags > 0) BeamMark.NONE else null,
+                                stem = when (child.childText("stem")) {
+                                    "up" -> StemDirection.UP
+                                    "down" -> StemDirection.DOWN
+                                    else -> null
+                                },
+                            )
                         }
                         val placed = Placed(Fraction.of(start, divisions * 4), event)
                         voiceEvents.getOrPut(staff to voice) { mutableListOf() } += placed
@@ -210,7 +238,10 @@ object MusicXmlReader {
 
                     "backup" -> pos -= child.childText("duration")?.toIntOrNull() ?: 0
                     "forward" -> pos += child.childText("duration")?.toIntOrNull() ?: 0
-                    "direction" -> child.child("sound")?.tempo()?.let { tempo = tempo ?: it }
+                    "direction" -> {
+                        child.child("sound")?.tempo()?.let { tempo = tempo ?: it }
+                        directions += readDirection(child, Fraction.of(pos, divisions * 4), divisions, staves)
+                    }
                     "sound" -> child.tempo()?.let { tempo = tempo ?: it }
                     "barline" -> when (child.childText("bar-style")) {
                         "light-heavy" -> barline = Barline.FINAL
@@ -220,7 +251,8 @@ object MusicXmlReader {
                 if (pos < 0) pos = 0
             }
 
-            val voices = voiceEvents.map { (key, events) -> buildVoice(key.second, key.first.coerceIn(1, staves), events) }
+            val voices = voiceEvents
+                .map { (key, events) -> Grouping.withoutRedundantBeams(buildVoice(key.second, key.first.coerceIn(1, staves), events), time) }
                 .sortedWith(compareBy({ it.staff }, { it.number }))
                 .toMutableList()
             for (s in 1..staves) {
@@ -235,6 +267,7 @@ object MusicXmlReader {
                 tempo = tempo,
                 barline = barline,
                 implicit = m.getAttribute("implicit") == "yes",
+                directions = directions.sortedBy { it.offset },
             )
         }
 
@@ -271,6 +304,67 @@ object MusicXmlReader {
             t += p.event.length
         }
         return Voice(number, staff, out)
+    }
+
+    private fun readBeam(note: Element): BeamMark? =
+        when (note.children("beam").firstOrNull { it.getAttribute("number").ifEmpty { "1" } == "1" }?.text()) {
+            "begin" -> BeamMark.BEGIN
+            "continue" -> BeamMark.CONTINUE
+            "end" -> BeamMark.END
+            else -> null
+        }
+
+    private fun readLyrics(note: Element): List<Lyric> =
+        note.children("lyric").mapIndexedNotNull { i, l ->
+            val texts = l.children("text").map { it.textContent }
+            if (texts.isEmpty() || l.getAttribute("print-object") == "no") return@mapIndexedNotNull null
+            Lyric(
+                text = texts.joinToString("‿"),
+                syllabic = Syllabic.parse(l.childText("syllabic")),
+                number = l.getAttribute("number").toIntOrNull() ?: (i + 1),
+                extend = l.child("extend")?.getAttribute("type")?.let { it.isEmpty() || it == "start" } ?: false,
+            )
+        }
+
+    /**
+     * Dynamics and words from a `<direction>` at [at] in the measure. Other
+     * direction types (wedges, pedal marks, metronome marks) are skipped.
+     */
+    private fun readDirection(el: Element, at: Fraction, divisions: Int, staves: Int): List<Direction> {
+        val offset = el.childText("offset")?.toIntOrNull()?.let { Fraction.of(it, divisions * 4) } ?: Fraction.ZERO
+        val start = (at + offset).let { if (it.isPositive) it else Fraction.ZERO }
+        val staff = (el.childText("staff")?.toIntOrNull() ?: 1).coerceIn(1, staves)
+        val placement = when (el.getAttribute("placement")) {
+            "above" -> Placement.ABOVE
+            "below" -> Placement.BELOW
+            else -> null
+        }
+        val out = mutableListOf<Direction>()
+        for (type in el.children("direction-type")) {
+            for (d in type.children("dynamics")) {
+                val marking = d.childElements().joinToString("") { m ->
+                    if (m.tagName == "other-dynamics") m.text() else m.tagName
+                }
+                if (marking.isNotEmpty()) {
+                    out += Direction(start, staff, placement ?: Placement.BELOW, DirectionContent.Dynamic(marking))
+                }
+            }
+            val words = type.children("words").filter { it.text().isNotEmpty() }
+            if (words.isNotEmpty()) {
+                val first = words.first()
+                out += Direction(
+                    start,
+                    staff,
+                    placement ?: Placement.ABOVE,
+                    DirectionContent.Words(
+                        text = words.joinToString("") { it.textContent }.trim(),
+                        bold = first.getAttribute("font-weight") == "bold",
+                        italic = first.getAttribute("font-style") == "italic",
+                    ),
+                )
+            }
+        }
+        return out
     }
 
     private fun measureRest(time: TimeSignature) =

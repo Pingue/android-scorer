@@ -23,6 +23,11 @@ sideload.
   beaming, accidentals, ledger lines, tempo marks, and double and final
   barlines. Key changes print naturals cancelling the old key, and ties
   continue across system breaks.
+- **Imported scores look as written.** Lyrics (hyphenated across syllables,
+  with melisma lines), dynamics, text directions such as "Langsam, innig.",
+  hand-made beaming and fixed stem directions are kept and drawn. Editing
+  the rhythm of a hand-beamed measure switches it back to automatic beaming.
+  No title or tempo mark is added that the file doesn't have.
 - **Responsive layout.** Music wraps into systems that fit the screen and
   re-flows when you **pinch to zoom** (0.5×–4×), keeping your place. Lines are justified, and staves are spaced by
   their actual contents.
@@ -47,7 +52,8 @@ sideload.
   and on demand. Conflicts resolve last-write-wins.
 - **Offline first.** The local library is the source of truth. Autosave is
   debounced, and writes are atomic.
-- Light and dark theme, with Material You dynamic colour on Android 12+.
+- **Light, dark or system theme**, chosen from the library's menu (Theme),
+  with Material You dynamic colour on Android 12+.
 
 ## Tech overview
 

@@ -3,10 +3,12 @@ package uk.co.mfrost.scorer
 import android.accounts.Account
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,9 +43,19 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) incoming = fileFrom(intent)
         setContent {
-            ScorerTheme {
+            val vm: AppViewModel = viewModel()
+            val dark = vm.themeMode.isDark()
+            // Status and navigation bar icons follow the app's theme, not the system's.
+            DisposableEffect(dark) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark },
+                    navigationBarStyle = SystemBarStyle.auto(LIGHT_SCRIM, DARK_SCRIM) { dark },
+                )
+                onDispose {}
+            }
+            ScorerTheme(darkTheme = dark) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    AppRoot(incoming = incoming, onIncomingConsumed = { incoming = null })
+                    AppRoot(incoming = incoming, onIncomingConsumed = { incoming = null }, vm = vm)
                 }
             }
         }
@@ -69,7 +82,7 @@ class MainActivity : ComponentActivity() {
  * drive.file consent for it (shown only if not already granted).
  */
 @Composable
-private fun AppRoot(incoming: Uri?, onIncomingConsumed: () -> Unit, vm: AppViewModel = viewModel()) {
+private fun AppRoot(incoming: Uri?, onIncomingConsumed: () -> Unit, vm: AppViewModel) {
     val scope = rememberCoroutineScope()
     var pendingAccount by remember { mutableStateOf<Account?>(null) }
 
@@ -130,3 +143,7 @@ private fun AppRoot(incoming: Uri?, onIncomingConsumed: () -> Unit, vm: AppViewM
         EditorScreen(vm = vm, editor = editor)
     }
 }
+
+/** The scrims [enableEdgeToEdge] uses by default for three-button navigation. */
+private val LIGHT_SCRIM = Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+private val DARK_SCRIM = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
