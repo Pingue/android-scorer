@@ -16,18 +16,22 @@ sideload.
 
 - **MusicXML in and out.** Import `.musicxml`, `.xml` and compressed `.mxl`
   files from the system file picker, or use "Open with" from a file manager,
-  Drive or email. Export MusicXML or MIDI, or share a score.
+  Drive or email. Export or share a score as MusicXML, an A4 **PDF**, or MIDI.
 - **Engraved notation** using the [Bravura](https://github.com/steinbergmedia/bravura)
   SMuFL font. Supports clefs, key and time signatures, chords, multiple
   voices, multi-staff instruments (piano), ties, dots, triplets, automatic
-  beaming, accidentals, ledger lines, tempo marks, and double and final barlines.
+  beaming, accidentals, ledger lines, tempo marks, and double and final
+  barlines. Key changes print naturals cancelling the old key, and ties
+  continue across system breaks.
 - **Responsive layout.** Music wraps into systems that fit the screen and
-  re-flows when you zoom. Lines are justified, and staves are spaced by
+  re-flows when you **pinch to zoom** (0.5×–4×), keeping your place. Lines are justified, and staves are spaced by
   their actual contents.
 - **Note input** works like desktop notation programs. Pick a duration (and
   dot, triplet or accidental) and tap the staff. The note goes in at the
   tapped beat and pitch, overwriting what was there, so measures stay full.
-  Chord mode adds pitches to an existing chord. Notes can go in voice 1 or 2.
+  **+ Chord note** adds pitches to the chord at the tapped beat. Tap above
+  or below it. **Voice 1 / Voice 2** write two independent lines on one
+  staff, such as a melody and an inner part, with stems up and down.
 - **Editing.** Select a note to change its duration, accidental or pitch
   (by step or semitone), tie it, or delete it. Insert, append or delete
   measures. Change key, time signature, clef and tempo from any measure.
@@ -179,7 +183,9 @@ at sign-in means the installed APK's certificate isn't registered (step 3).
   keyboard input, copy and paste, range selection, and pinch-to-zoom.
 - Playback uses Android's built-in General MIDI synth, so sound quality
   varies by device. A bundled SoundFont synth is a possible upgrade.
-- Ties into the first note of a system aren't drawn, and tuplets other than
-  triplets can't be entered (they import and play fine).
+- Slurs aren't modelled yet. A tie between two different pitches is drawn
+  from one note to the other, but it's still saved and played as a tie,
+  not a slur.
+- Tuplets other than triplets can't be entered (they import and play fine).
 - Bundled font: Bravura © Steinberg Media Technologies GmbH, SIL Open Font
   License 1.1 (`app/src/main/assets/licenses/bravura-OFL.txt`).

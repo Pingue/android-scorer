@@ -25,6 +25,7 @@ import uk.co.mfrost.scorer.core.model.KeySignature
 import uk.co.mfrost.scorer.core.model.TimeSignature
 import uk.co.mfrost.scorer.core.musicxml.MusicXmlException
 import uk.co.mfrost.scorer.core.musicxml.MusicXmlWriter
+import uk.co.mfrost.scorer.export.PdfExporter
 import uk.co.mfrost.scorer.playback.MidiPlayer
 import uk.co.mfrost.scorer.sync.DriveSync
 import uk.co.mfrost.scorer.sync.SyncCoordinator
@@ -33,6 +34,7 @@ import uk.co.mfrost.scorer.sync.SyncCoordinator
 enum class ExportFormat(val extension: String, val mimeType: String) {
     MUSICXML("musicxml", "application/vnd.recordare.musicxml+xml"),
     MIDI("mid", "audio/midi"),
+    PDF("pdf", "application/pdf"),
 }
 
 /**
@@ -184,11 +186,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return when (format) {
             ExportFormat.MUSICXML -> MusicXmlWriter.write(score).toByteArray(Charsets.UTF_8)
             ExportFormat.MIDI -> MidiWriter.render(score).bytes
+            ExportFormat.PDF -> PdfExporter(getApplication()).export(score)
         }
     }
 
     fun exportTo(uri: Uri, format: ExportFormat) = viewModelScope.launch {
-        val bytes = exportBytes(format) ?: return@launch
+        val bytes = withContext(Dispatchers.Default) { exportBytes(format) } ?: return@launch
         val ok = withContext(Dispatchers.IO) {
             runCatching {
                 getApplication<Application>().contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } != null

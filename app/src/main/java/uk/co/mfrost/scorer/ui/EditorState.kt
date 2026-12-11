@@ -84,8 +84,15 @@ class EditorState(val id: String, initial: Score, private val onChanged: () -> U
             val key = score.contextAt(hit.staff.part, hit.measure).key
             val natural = Pitch.fromDiatonic(hit.diatonic)
             val pitch = natural.copy(alter = accidental ?: key.alterFor(natural.step))
-            val target = hit.event?.address
-            if (chordMode && target != null && score.eventAt(target) is Chord) {
+            // In chord mode the tap adds a pitch to the chord at that beat: you tap
+            // above or below the existing notes, not on them, so look it up by time.
+            val target = if (chordMode) {
+                hit.event?.address?.takeIf { score.eventAt(it) is Chord }
+                    ?: chordAt(hit.staff.part, hit.measure, hit.staff.staff, voiceNumber, hit.onset)
+            } else {
+                null
+            }
+            if (target != null) {
                 commit(Edits.addToChord(score, target, pitch))
             } else {
                 val pos = InputPosition(hit.staff.part, hit.measure, hit.staff.staff, voiceNumber, hit.onset)
@@ -99,6 +106,32 @@ class EditorState(val id: String, initial: Score, private val onChanged: () -> U
                 clearSelection()
                 cursor = InputPosition(hit.staff.part, hit.measure, hit.staff.staff, voiceNumber, hit.onset)
             }
+        }
+    }
+
+    /** The chord starting at [onset] in the given voice, if there is one. */
+    private fun chordAt(part: Int, measure: Int, staff: Int, voice: Int, onset: Fraction): EventAddress? {
+        val v = score.parts.getOrNull(part)?.measures?.getOrNull(measure)?.voice(staff, voice) ?: return null
+        val index = v.onsets().indexOf(onset)
+        if (index < 0 || v.events[index] !is Chord) return null
+        return EventAddress(part, measure, staff, voice, index)
+    }
+
+    fun toggleChordMode() {
+        chordMode = !chordMode
+        if (chordMode) {
+            inputMode = true
+            message = "Chord mode: tap above or below a note to add that pitch to it. Tap an empty beat to start a new chord."
+        }
+    }
+
+    fun chooseVoice(v: Int) {
+        if (voice == v) return
+        voice = v
+        message = if (v == 2) {
+            "Voice 2: a second, independent line on the same staff (stems down), e.g. an alto part under a melody."
+        } else {
+            "Voice 1: the main line on the staff (stems up when a second voice is present)."
         }
     }
 

@@ -112,6 +112,9 @@ fun EditorScreen(vm: AppViewModel, editor: EditorState) {
     val exportMidi = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.MIDI.mimeType)) { uri ->
         if (uri != null) vm.exportTo(uri, ExportFormat.MIDI)
     }
+    val exportPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(ExportFormat.PDF.mimeType)) { uri ->
+        if (uri != null) vm.exportTo(uri, ExportFormat.PDF)
+    }
     val share: (ExportFormat) -> Unit = { format ->
         vm.exportBytes(format)?.let { bytes ->
             val dir = File(context.cacheDir, "exports").apply { mkdirs() }
@@ -137,7 +140,10 @@ fun EditorScreen(vm: AppViewModel, editor: EditorState) {
                     IconButton(onClick = vm::togglePlayback) {
                         if (vm.playing) Icon(Icons.Filled.Stop, "Stop") else Icon(Icons.Filled.PlayArrow, "Play")
                     }
-                    IconToggleButton(checked = editor.inputMode, onCheckedChange = { editor.inputMode = it }) {
+                    IconToggleButton(checked = editor.inputMode, onCheckedChange = {
+                        editor.inputMode = it
+                        if (!it) editor.chordMode = false
+                    }) {
                         Icon(
                             Icons.Filled.Edit,
                             "Note input",
@@ -148,8 +154,8 @@ fun EditorScreen(vm: AppViewModel, editor: EditorState) {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                             val items: List<Pair<String, () -> Unit>?> = listOf(
-                                "Zoom in" to { zoom = (zoom * 1.2f).coerceAtMost(2.5f) },
-                                "Zoom out" to { zoom = (zoom / 1.2f).coerceAtLeast(0.5f) },
+                                "Zoom in" to { zoom = (zoom * 1.2f).coerceAtMost(MAX_ZOOM) },
+                                "Zoom out" to { zoom = (zoom / 1.2f).coerceAtLeast(MIN_ZOOM) },
                                 null,
                                 "Title & composer…" to { dialog = EditorDialog.PROPERTIES },
                                 "Tempo…" to { dialog = EditorDialog.TEMPO },
@@ -162,8 +168,10 @@ fun EditorScreen(vm: AppViewModel, editor: EditorState) {
                                 "Delete measure" to { editor.deleteMeasure() },
                                 null,
                                 "Export MusicXML…" to { exportXml.launch("$fileBase.musicxml") },
+                                "Export PDF…" to { exportPdf.launch("$fileBase.pdf") },
                                 "Export MIDI…" to { exportMidi.launch("$fileBase.mid") },
                                 "Share MusicXML" to { share(ExportFormat.MUSICXML) },
+                                "Share PDF" to { share(ExportFormat.PDF) },
                             )
                             for (entry in items) {
                                 if (entry == null) {
@@ -183,7 +191,7 @@ fun EditorScreen(vm: AppViewModel, editor: EditorState) {
         bottomBar = { Palette(editor) },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        ScoreView(editor, vm.playbackCue, zoom, Modifier.fillMaxSize().padding(padding))
+        ScoreView(editor, vm.playbackCue, zoom, { zoom = it }, Modifier.fillMaxSize().padding(padding))
     }
 
     val measure = editor.currentMeasure
@@ -276,9 +284,9 @@ private fun Palette(editor: EditorState) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PaletteButton("Tie", "Tie", false) { editor.toggleTie() }
-                PaletteButton("Chord", "Add notes to chord", editor.chordMode) { editor.chordMode = !editor.chordMode }
-                PaletteButton("V1", "Voice 1", editor.voice == 1) { editor.voice = 1 }
-                PaletteButton("V2", "Voice 2", editor.voice == 2) { editor.voice = 2 }
+                PaletteButton("+ Chord note", "Add notes to a chord", editor.chordMode) { editor.toggleChordMode() }
+                PaletteButton("Voice 1", "Write in voice 1", editor.voice == 1) { editor.chooseVoice(1) }
+                PaletteButton("Voice 2", "Write in voice 2", editor.voice == 2) { editor.chooseVoice(2) }
                 PaletteIcon(Icons.Filled.KeyboardArrowUp, "Up a step") { editor.move(1) }
                 PaletteIcon(Icons.Filled.KeyboardArrowDown, "Down a step") { editor.move(-1) }
                 PaletteButton("+½", "Up a semitone", false) { editor.move(1, chromatic = true) }

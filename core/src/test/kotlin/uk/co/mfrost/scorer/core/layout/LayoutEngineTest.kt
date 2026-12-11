@@ -115,4 +115,60 @@ class LayoutEngineTest {
         val ledgers = system.prims.filterIsInstance<Prim.Line>().filter { it.thickness == Glyphs.LEDGER_THICKNESS && it.y1 == it.y2 }
         assertEquals(listOf(top - 1f), ledgers.map { it.y1 })
     }
+
+    @Test
+    fun `key changes cancel old accidentals with naturals`() {
+        assertEquals(0, LayoutEngine.cancelledAccidentals(null, KeySignature(0)))
+        assertEquals(2, LayoutEngine.cancelledAccidentals(KeySignature(2), KeySignature(0)))
+        assertEquals(1, LayoutEngine.cancelledAccidentals(KeySignature(2), KeySignature(1)))
+        assertEquals(0, LayoutEngine.cancelledAccidentals(KeySignature(1), KeySignature(3)))
+        assertEquals(3, LayoutEngine.cancelledAccidentals(KeySignature(-3), KeySignature(2)))
+
+        // D major in measure 1, C major from measure 2: two naturals, on F and C.
+        val score = Edits.setKey(TestScores.blank(measures = 2, key = KeySignature(2)), 1, KeySignature(0))
+        val system = LayoutEngine.layout(score, LayoutOptions(width = 120f, showHeader = false)).systems.single()
+        val top = system.staves.single().top
+        val naturals = system.prims.filterIsInstance<Prim.Glyph>().filter { it.char == Glyphs.NATURAL }
+        assertEquals(listOf(0f, 1.5f), naturals.map { it.y - top })
+        val m2 = system.measures.first { it.index == 1 }
+        assertTrue(naturals.all { it.x > m2.x0 && it.x < m2.xOf(Fraction.ZERO) })
+    }
+
+    @Test
+    fun `ties end at the height of the note they reach`() {
+        var score = TestScores.blank(measures = 1)
+        val h = NoteDuration(DurationType.HALF)
+        score = Edits.enterNote(score, InputPosition(0, 0, 1, 1, Fraction.ZERO), Pitch(Step.G, 0, 4), h)!!.score
+        score = Edits.enterNote(score, InputPosition(0, 0, 1, 1, Fraction.of(1, 2)), Pitch(Step.D, 0, 5), h)!!.score
+        score = Edits.toggleTie(score, EventAddress(0, 0, 1, 1, 0))!!.score
+        val system = LayoutEngine.layout(score, LayoutOptions(width = 80f, showHeader = false)).systems.single()
+        val tie = system.prims.filterIsInstance<Prim.Arc>().single()
+        val top = system.staves.single().top
+        // G4 is at y=3, D5 at y=1.5: the arc climbs from one to the other.
+        assertEquals(3f, kotlin.math.abs(tie.y1 - top), 0.7f)
+        assertEquals(1.5f, kotlin.math.abs(tie.y2 - top), 0.7f)
+        assertTrue(tie.y2 < tie.y1)
+    }
+
+    @Test
+    fun `ties continuing from the previous system are drawn`() {
+        var score = Edits.appendMeasures(TestScores.blank(measures = 1), 11)
+        val w = NoteDuration(DurationType.WHOLE)
+        for (m in 0..11) score = Edits.enterNote(score, InputPosition(0, m, 1, 1, Fraction.ZERO), Pitch(Step.C, 0, 5), w)!!.score
+        for (m in 0..10) score = Edits.toggleTie(score, EventAddress(0, m, 1, 1, 0))!!.score
+        val systems = LayoutEngine.layout(score, LayoutOptions(width = 50f, showHeader = false)).systems
+        assertTrue(systems.size > 1)
+        // Every system but the first starts with an incoming tie before its first note.
+        for (system in systems.drop(1)) {
+            val firstNoteX = system.measures.first().xOf(Fraction.ZERO)
+            assertTrue(system.prims.any { it is Prim.Arc && it.x1 < firstNoteX && it.x2 <= firstNoteX })
+        }
+    }
+
+    @Test
+    fun `pagination fills pages with whole systems`() {
+        assertEquals(listOf(listOf(0, 1), listOf(2, 3), listOf(4)), Pagination.paginate(10f, List(5) { 20f }, 50f))
+        assertEquals(listOf(listOf(0), listOf(1)), Pagination.paginate(0f, listOf(80f, 10f), 50f))
+        assertEquals(listOf(emptyList<Int>()), Pagination.paginate(5f, emptyList(), 50f))
+    }
 }
