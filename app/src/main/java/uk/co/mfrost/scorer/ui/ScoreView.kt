@@ -2,6 +2,21 @@ package uk.co.mfrost.scorer.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,14 +49,27 @@ import uk.co.mfrost.scorer.render.ScoreRenderer
 /** Staff-space size at zoom 1.0. */
 private const val BASE_SPACE_DP = 7f
 
+const val MIN_ZOOM = 0.5f
+const val MAX_ZOOM = 4f
+
 /**
  * The score as a vertically scrolling column of systems that wrap to the
  * screen width. Each system is its own lazy item, so long scores only draw
  * what's on screen. Taps are hit-tested in layout (staff-space) coordinates
  * and handed to [EditorState.onTap].
+ *
+ * Pinch to zoom: while fingers are down the rendered music is just scaled
+ * (cheap), and the score is re-laid out at the new size when they lift, then
+ * scrolled back to the system that was at the top.
  */
 @Composable
-fun ScoreView(editor: EditorState, cue: PlaybackTimeline.Cue?, zoom: Float, modifier: Modifier = Modifier) {
+fun ScoreView(
+    editor: EditorState,
+    cue: PlaybackTimeline.Cue?,
+    zoom: Float,
+    onZoom: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val renderer = remember { ScoreRenderer(context) }
     val space = with(LocalDensity.current) { (BASE_SPACE_DP * zoom).dp.toPx() }
@@ -49,11 +77,47 @@ fun ScoreView(editor: EditorState, cue: PlaybackTimeline.Cue?, zoom: Float, modi
     val highlight = MaterialTheme.colorScheme.primary
     val overlay = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
 
-    BoxWithConstraints(modifier) {
+    var pinch by remember { mutableFloatStateOf(1f) }
+    var pivot by remember { mutableStateOf(Offset.Zero) }
+    var topMeasure by remember { mutableStateOf<Int?>(null) }
+    val listState = rememberLazyListState()
+    val currentZoom by rememberUpdatedState(zoom)
+    val currentOnZoom by rememberUpdatedState(onZoom)
+
+    BoxWithConstraints(
+        modifier
+            .clipToBounds()
+            .pointerInput(Unit) {
+                detectPinch(
+                    onPinch = { change, centroid ->
+                        pivot = centroid
+                        pinch = (pinch * change).coerceIn(MIN_ZOOM / currentZoom, MAX_ZOOM / currentZoom)
+                    },
+                    onEnd = {
+                        val newZoom = (currentZoom * pinch).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                        pinch = 1f
+                        if (newZoom != currentZoom) currentOnZoom(newZoom)
+                    },
+                )
+            },
+    ) {
         val widthPx = constraints.maxWidth.toFloat()
         val score = editor.score
         val layout = remember(score, widthPx, space) { LayoutEngine.layout(score, LayoutOptions(widthPx / space)) }
-        val listState = rememberLazyListState()
+
+        // Track the measure at the top of the screen, and bring it back into view
+        // after a zoom re-flows the systems (topMeasure still holds the old one then).
+        val currentLayout by rememberUpdatedState(layout)
+        LaunchedEffect(listState) {
+            snapshotFlow { listState.firstVisibleItemIndex }.collect { index ->
+                topMeasure = currentLayout.systems.getOrNull(index - 1)?.firstMeasure
+            }
+        }
+        LaunchedEffect(zoom) {
+            val m = topMeasure ?: return@LaunchedEffect
+            val system = layout.systemOf(m)
+            if (system >= 0) listState.scrollToItem(system + 1)
+        }
 
         // Keep the playing system on screen.
         LaunchedEffect(cue?.measureIndex) {
@@ -65,7 +129,17 @@ fun ScoreView(editor: EditorState, cue: PlaybackTimeline.Cue?, zoom: Float, modi
             if (item !in visible.dropLast(1)) listState.animateScrollToItem(item)
         }
 
-        LazyColumn(state = listState) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.graphicsLayer {
+                scaleX = pinch
+                scaleY = pinch
+                transformOrigin = TransformOrigin(
+                    if (size.width > 0f) pivot.x / size.width else 0.5f,
+                    if (size.height > 0f) pivot.y / size.height else 0.5f,
+                )
+            },
+        ) {
             item(key = "header") { HeaderBlock(layout.header, renderer, space, ink.toArgb()) }
             itemsIndexed(layout.systems) { _, system ->
                 val height = with(LocalDensity.current) { (system.height * space).toDp() }
@@ -85,6 +159,27 @@ fun ScoreView(editor: EditorState, cue: PlaybackTimeline.Cue?, zoom: Float, modi
             }
             item(key = "footer") { Spacer(Modifier.height(160.dp)) }
         }
+    }
+}
+
+/**
+ * Two-finger pinch, seen before the list scrolls (Initial pass) and consumed,
+ * so pinching never scrolls or taps; one finger is left alone for scrolling.
+ */
+private suspend fun PointerInputScope.detectPinch(onPinch: (Float, Offset) -> Unit, onEnd: () -> Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        var pinching = false
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.count { it.pressed } >= 2) {
+                pinching = true
+                val change = event.calculateZoom()
+                if (change != 1f) onPinch(change, event.calculateCentroid(useCurrent = true))
+                event.changes.forEach { it.consume() }
+            }
+        } while (event.changes.any { it.pressed })
+        if (pinching) onEnd()
     }
 }
 

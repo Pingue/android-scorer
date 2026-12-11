@@ -257,6 +257,32 @@ object LayoutEngine {
     private fun keyWidth(key: KeySignature): Float =
         if (key.fifths == 0) 0f else abs(key.fifths) * (if (key.fifths > 0) 1.0f else 0.9f) + 0.6f
 
+    /**
+     * How many of [previous]'s accidentals need a natural sign when the key
+     * changes to [next]: all of them when the new key has none or uses the
+     * other kind of accidental, otherwise just those it drops (D major to
+     * G major cancels the C sharp).
+     */
+    internal fun cancelledAccidentals(previous: KeySignature?, next: KeySignature): Int {
+        val prev = previous?.fifths ?: return 0
+        if (prev == 0) return 0
+        val sameKind = (prev > 0) == (next.fifths > 0) && next.fifths != 0
+        return if (sameKind) max(0, abs(prev) - abs(next.fifths)) else abs(prev)
+    }
+
+    /** Width of a key change from [previous] (null = no change, e.g. the first system) to [next], naturals included. */
+    private fun keyChangeWidth(previous: KeySignature?, next: KeySignature): Float {
+        val naturals = cancelledAccidentals(previous, next)
+        return keyWidth(next) + if (naturals > 0) naturals * NATURAL_ADVANCE + 0.6f else 0f
+    }
+
+    /** The key a measure changes from, or null if [mi] doesn't change key in [part]. */
+    private fun keyChangedFrom(part: uk.co.mfrost.scorer.core.model.Part, mi: Int): KeySignature? {
+        if (mi == 0) return null
+        val prev = part.contextAt(mi - 1).key
+        return part.measures[mi].attributes?.key?.takeIf { it != prev }?.let { prev }
+    }
+
     private fun timeWidth(time: TimeSignature): Float =
         if (time.symbol != TimeSymbol.NORMAL) 2.3f
         else max("${time.beats}".length, "${time.beatType}".length) * Glyphs.TIME_DIGIT_WIDTH + 0.6f
@@ -265,7 +291,7 @@ object LayoutEngine {
         score.parts.firstNotNullOfOrNull { it.measures[mi].attributes?.time }
 
     private fun systemPrefixWidth(score: Score, mi: Int): Float {
-        val keyW = score.parts.maxOf { keyWidth(it.contextAt(mi).key) }
+        val keyW = score.parts.maxOf { keyChangeWidth(keyChangedFrom(it, mi), it.contextAt(mi).key) }
         val time = if (mi == 0) score.parts.first().contextAt(0).time else timeChangeAt(score, mi)
         return CLEF_LEFT + Glyphs.CLEF_WIDTH + 0.6f + keyW + (time?.let { timeWidth(it) } ?: 0f) + 0.4f
     }
@@ -275,8 +301,8 @@ object LayoutEngine {
         var w = 0f
         val clefChange = score.parts.any { p -> p.measures[mi].attributes?.clefs?.any { (s, c) -> p.contextAt(mi - 1).clef(s) != c } == true }
         if (clefChange) w += Glyphs.CLEF_WIDTH * CHANGE_CLEF_SCALE + 0.6f
-        val keyChange = score.parts.mapNotNull { p -> p.measures[mi].attributes?.key?.takeIf { it != p.contextAt(mi - 1).key } }
-        if (keyChange.isNotEmpty()) w += keyChange.maxOf { max(keyWidth(it), 1f) } + 0.4f
+        val keyChanges = score.parts.mapNotNull { p -> keyChangedFrom(p, mi)?.let { prev -> prev to p.contextAt(mi).key } }
+        if (keyChanges.isNotEmpty()) w += keyChanges.maxOf { (prev, next) -> max(keyChangeWidth(prev, next), 1f) } + 0.4f
         timeChangeAt(score, mi)?.let { w += timeWidth(it) + 0.4f }
         return w
     }
@@ -354,12 +380,29 @@ object LayoutEngine {
                 var px = x0 + CLEF_LEFT
                 drawClef(c, ctx.clef(staff), px, 1f)
                 px += Glyphs.CLEF_WIDTH + 0.6f
-                drawKey(c, ctx.key, ctx.clef(staff), px)
-                px += score.parts.maxOf { keyWidth(it.contextAt(range.first).key) }
+                drawKeyChange(c, keyChangedFrom(part, range.first), ctx.key, ctx.clef(staff), px)
+                px += score.parts.maxOf { keyChangeWidth(keyChangedFrom(it, range.first), it.contextAt(range.first).key) }
                 val time = if (range.first == 0) ctx.time else part.measures[range.first].attributes?.time
                 if (time != null) drawTime(c, time, px)
 
                 val pendingTies = HashMap<Int, List<PendingTie>>()
+                // Ties continuing from the previous system start just after the prefix.
+                if (range.first > 0) {
+                    val prev = part.measures[range.first - 1]
+                    for (voice in prev.voices.filter { it.staff == staff }) {
+                        val ei = voice.events.lastIndex
+                        val chord = voice.events.getOrNull(ei) as? Chord ?: continue
+                        val shape = shapes.chords[EventAddress(pi, range.first - 1, staff, voice.number, ei)] ?: continue
+                        val clef = ctx.clef(staff)
+                        val ties = chord.notes.mapIndexedNotNull { ni, n ->
+                            if (!n.tieStart) return@mapIndexedNotNull null
+                            val up = if (chord.notes.size == 1) !shape.stemUp else shape.ys[ni] < (shape.top + shape.bottom) / 2f
+                            val y = yOf(n.pitch.diatonic, clef) + if (up) -TIE_OFFSET else TIE_OFFSET
+                            PendingTie(n.pitch.midi, x0 + prefix - 0.3f, y, up, Tag(EventAddress(pi, range.first - 1, staff, voice.number, ei), ni))
+                        }
+                        if (ties.isNotEmpty()) pendingTies[voice.number] = ties
+                    }
+                }
                 for (pos in positions) {
                     val mi = pos.index
                     val measure = part.measures[mi]
@@ -372,9 +415,9 @@ object LayoutEngine {
                             drawClef(c, it, cx, CHANGE_CLEF_SCALE)
                             cx += Glyphs.CLEF_WIDTH * CHANGE_CLEF_SCALE + 0.6f
                         }
-                        measure.attributes?.key?.takeIf { it != prevCtx.key }?.let {
-                            drawKey(c, it, clef, cx)
-                            cx += max(keyWidth(it), 1f) + 0.4f
+                        keyChangedFrom(part, mi)?.let { prev ->
+                            drawKeyChange(c, prev, mctx.key, clef, cx)
+                            cx += max(keyChangeWidth(prev, mctx.key), 1f) + 0.4f
                         }
                         measure.attributes?.time?.let { drawTime(c, it, cx) }
                     }
@@ -499,19 +542,19 @@ object LayoutEngine {
                     val s = shapes.chords[addr] ?: return@forEachIndexed
                     val end = drawChord(c, s, addr, x, voice, ei)
                     if (end != null) stemEnds[ei] = end
-                    // Ties into this chord from the previous one.
-                    for (t in incoming) {
-                        val target = e.notes.indexOfFirst { it.pitch.midi == t.midi }
-                        if (target >= 0) {
-                            c.prims += Prim.Arc(t.x, t.y, x + s.headOffsets[target] - 0.15f, t.y, t.up, t.tag)
-                        } else {
-                            c.prims += Prim.Arc(t.x, t.y, t.x + 1.5f, t.y, t.up, t.tag)
-                        }
+                    // Ties into this chord from the previous one. Each ends on the note of the same
+                    // pitch, or else the nearest remaining note, at that note's own height (a clef
+                    // change or a tie between different pitches moves the end point).
+                    val targets = tieTargets(incoming, e, s)
+                    incoming.forEachIndexed { i, t ->
+                        val target = targets[i]
+                        val endY = s.ys[target] + if (t.up) -TIE_OFFSET else TIE_OFFSET
+                        c.prims += Prim.Arc(t.x, t.y, x + s.headOffsets[target] - 0.15f, endY, t.up, t.tag)
                     }
                     val outgoing = e.notes.mapIndexedNotNull { ni, n ->
                         if (!n.tieStart) return@mapIndexedNotNull null
                         val up = if (e.notes.size == 1) !s.stemUp else s.ys[ni] < (s.top + s.bottom) / 2f
-                        val ty = s.ys[ni] + if (up) -0.6f else 0.6f
+                        val ty = s.ys[ni] + if (up) -TIE_OFFSET else TIE_OFFSET
                         PendingTie(n.pitch.midi, x + s.headWidth + s.headOffsets[ni].coerceAtLeast(0f) + 0.15f, ty, up, Tag(addr, ni))
                     }
                     if (outgoing.isNotEmpty()) pendingTies[voice.number] = outgoing
@@ -523,6 +566,28 @@ object LayoutEngine {
             drawBeams(c, shapes, pi, mi, voice, g, slot, onsets, stemEnds)
         }
         drawTuplets(c, shapes, pi, mi, voice, slot, onsets, stemEnds)
+    }
+
+    /**
+     * Which note of [chord] each incoming tie ends on: the note with the same
+     * pitch if there is one, otherwise the nearest note not already taken.
+     */
+    private fun tieTargets(incoming: List<PendingTie>, chord: Chord, shape: ChordShape): List<Int> {
+        val taken = HashSet<Int>()
+        val out = IntArray(incoming.size) { -1 }
+        incoming.forEachIndexed { i, t ->
+            val exact = chord.notes.indexOfFirst { it.pitch.midi == t.midi }
+            if (exact >= 0 && taken.add(exact)) out[i] = exact
+        }
+        incoming.forEachIndexed { i, t ->
+            if (out[i] >= 0) return@forEachIndexed
+            val startY = t.y + if (t.up) TIE_OFFSET else -TIE_OFFSET
+            val free = chord.notes.indices.filter { it !in taken }.ifEmpty { chord.notes.indices.toList() }
+            val nearest = free.minBy { abs(shape.ys[it] - startY) }
+            taken += nearest
+            out[i] = nearest
+        }
+        return out.toList()
     }
 
     /** Draws noteheads, accidentals, ledger lines, dots and (unbeamed) stems and flags. Returns (stemX, stemEndY). */
@@ -705,6 +770,19 @@ object LayoutEngine {
         c.prims += Prim.Glyph(Glyphs.clef(clef), x, y, scale)
     }
 
+    /** Naturals cancelling [previous] (if any), then the new key signature. */
+    private fun drawKeyChange(c: StaffCanvas, previous: KeySignature?, key: KeySignature, clef: Clef, x: Float) {
+        var kx = x
+        val naturals = cancelledAccidentals(previous, key)
+        if (previous != null && naturals > 0 && clef.sign != ClefSign.PERCUSSION) {
+            // The cancelled accidentals are the last ones of the old signature.
+            val ys = keySignatureYs(previous, clef).takeLast(naturals)
+            ys.forEachIndexed { i, y -> c.prims += Prim.Glyph(Glyphs.NATURAL, kx + i * NATURAL_ADVANCE, y) }
+            kx += naturals * NATURAL_ADVANCE + 0.6f
+        }
+        drawKey(c, key, clef, kx)
+    }
+
     private fun drawKey(c: StaffCanvas, key: KeySignature, clef: Clef, x: Float) {
         if (key.fifths == 0 || clef.sign == ClefSign.PERCUSSION) return
         val ys = keySignatureYs(key, clef)
@@ -781,6 +859,8 @@ object LayoutEngine {
     }
 
     private const val MARGIN = 1f
+    private const val NATURAL_ADVANCE = 0.8f
+    private const val TIE_OFFSET = 0.6f
     private const val BRACE_ROOM = 1.6f
     private const val NAME_CHAR_WIDTH = 0.85f
     private const val MAX_NAME_INDENT = 12f
